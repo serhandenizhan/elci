@@ -1,0 +1,243 @@
+// Kamera -> MediaPipe (tarayıcıda) -> landmark JSON -> WebSocket -> FastAPI.
+// Video cihazdan çıkmaz; sunucuya yalnızca koordinat paketi gider.
+
+import {
+  FilesetResolver,
+  HandLandmarker,
+  PoseLandmarker,
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs";
+
+import { buildPayload } from "./landmarks.js";
+
+// Sürüm Python tarafındaki mediapipe==1.3.0 ile aynı tutulur (requirements.txt).
+const WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm";
+// Model dosyaları (.task) repoya girmez; Google'ın sunduğu adresten yüklenir.
+// Çevrimdışı çıkarımda aynı model türleri kullanılmalıdır.
+const HAND_MODEL =
+  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task";
+const POSE_MODEL =
+  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task";
+
+// Python ExtractorConfig varsayılanlarıyla aynı eşikler.
+const MIN_CONFIDENCE = 0.5;
+// Onayı beklenen kare sayısı bunu aşarsa yeni kare gönderilmez (geri basınç).
+const MAX_IN_FLIGHT = 4;
+
+const $ = (id) => document.getElementById(id);
+const ui = {
+  video: $("video"),
+  overlay: $("overlay"),
+  placeholder: $("placeholder"),
+  toggle: $("toggle"),
+  status: $("status"),
+  socket: $("socket"),
+  fps: $("fps"),
+  inference: $("inference"),
+  rtt: $("rtt"),
+  counts: $("counts"),
+  error: $("error"),
+  chips: { pose: $("g-pose"), left_hand: $("g-left"), right_hand: $("g-right"), valid: $("g-valid") },
+};
+const ctx = ui.overlay.getContext("2d");
+
+const state = {
+  running: false,
+  stream: null,
+  hand: null,
+  pose: null,
+  ws: null,
+  lastVideoTime: -1,
+  lastDetectTs: 0,
+  inFlight: 0,
+  sent: 0,
+  acks: 0,
+  errors: 0,
+  fpsFrames: 0,
+  fpsStart: 0,
+  rttAvg: null,
+};
+
+function showError(message) {
+  ui.error.textContent = message;
+  ui.error.hidden = !message;
+}
+
+function setChip(name, on) {
+  ui.chips[name].classList.toggle("on", Boolean(on));
+}
+
+function updateCounts() {
+  ui.counts.textContent = `${state.sent} / ${state.acks} / ${state.errors}`;
+}
+
+// Önce GPU denenir; desteklenmezse CPU'ya düşülür.
+async function createLandmarkers() {
+  const fileset = await FilesetResolver.forVisionTasks(WASM_BASE);
+  const make = (delegate) =>
+    Promise.all([
+      HandLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: HAND_MODEL, delegate },
+        runningMode: "VIDEO",
+        numHands: 2,
+        minHandDetectionConfidence: MIN_CONFIDENCE,
+        minHandPresenceConfidence: MIN_CONFIDENCE,
+        minTrackingConfidence: MIN_CONFIDENCE,
+      }),
+      PoseLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: POSE_MODEL, delegate },
+        runningMode: "VIDEO",
+        numPoses: 1,
+        minPoseDetectionConfidence: MIN_CONFIDENCE,
+        minPosePresenceConfidence: MIN_CONFIDENCE,
+        minTrackingConfidence: MIN_CONFIDENCE,
+      }),
+    ]);
+  try {
+    return await make("GPU");
+  } catch (err) {
+    console.warn("GPU delegate failed, falling back to CPU", err);
+    return make("CPU");
+  }
+}
+
+function connectSocket() {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${scheme}://${location.host}/ws/landmarks`);
+  ui.socket.textContent = "Bağlanıyor";
+  ws.onopen = () => {
+    ui.socket.textContent = "Bağlı";
+    state.inFlight = 0;
+  };
+  ws.onclose = () => {
+    ui.socket.textContent = "Bağlı değil";
+    if (state.running) setTimeout(() => state.running && (state.ws = connectSocket()), 1000);
+  };
+  ws.onerror = () => showError("Sunucuya bağlanılamadı. Backend çalışıyor mu?");
+  ws.onmessage = (event) => {
+    state.inFlight = Math.max(0, state.inFlight - 1);
+    const msg = JSON.parse(event.data);
+    if (msg.type === "ack") {
+      state.acks++;
+      const rtt = Date.now() - msg.ts;
+      state.rttAvg = state.rttAvg === null ? rtt : state.rttAvg * 0.9 + rtt * 0.1;
+      ui.rtt.textContent = `${state.rttAvg.toFixed(1)} ms`;
+      setChip("pose", msg.groups.pose);
+      setChip("left_hand", msg.groups.left_hand);
+      setChip("right_hand", msg.groups.right_hand);
+      setChip("valid", msg.valid);
+    } else {
+      state.errors++;
+      showError(`Sunucu kareyi reddetti: ${msg.detail}`);
+    }
+    updateCounts();
+  };
+  return ws;
+}
+
+function drawPoints(points, color) {
+  if (!points) return;
+  const { width, height } = ui.overlay;
+  ctx.fillStyle = color;
+  for (const [x, y] of points) {
+    ctx.beginPath();
+    ctx.arc(x * width, y * height, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function processFrame() {
+  if (!state.running) return;
+  const video = ui.video;
+
+  if (video.readyState >= 2 && video.currentTime !== state.lastVideoTime) {
+    state.lastVideoTime = video.currentTime;
+    // detectForVideo kesin artan zaman damgası ister.
+    const now = performance.now();
+    const detectTs = Math.max(Math.round(now), state.lastDetectTs + 1);
+    state.lastDetectTs = detectTs;
+
+    const started = performance.now();
+    const handResult = state.hand.detectForVideo(video, detectTs);
+    const poseResult = state.pose.detectForVideo(video, detectTs);
+    ui.inference.textContent = `${(performance.now() - started).toFixed(1)} ms`;
+
+    // aspect_ratio = H / W (sözleşme). ts: duvar saati ms; gidiş-dönüş için yankılanır.
+    const aspectRatio = video.videoHeight / video.videoWidth;
+    const payload = buildPayload(Date.now(), poseResult, handResult, aspectRatio);
+
+    ctx.clearRect(0, 0, ui.overlay.width, ui.overlay.height);
+    drawPoints(payload.pose, "#4fc3f7");
+    drawPoints(payload.left_hand, "#81c784");
+    drawPoints(payload.right_hand, "#ffb74d");
+
+    const ws = state.ws;
+    if (ws && ws.readyState === WebSocket.OPEN && state.inFlight < MAX_IN_FLIGHT) {
+      ws.send(JSON.stringify(payload));
+      state.inFlight++;
+      state.sent++;
+      updateCounts();
+    }
+
+    state.fpsFrames++;
+    const elapsed = now - state.fpsStart;
+    if (elapsed >= 1000) {
+      ui.fps.textContent = `${((state.fpsFrames * 1000) / elapsed).toFixed(1)} fps`;
+      state.fpsFrames = 0;
+      state.fpsStart = now;
+    }
+  }
+
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(processFrame);
+  else requestAnimationFrame(processFrame);
+}
+
+async function start() {
+  ui.toggle.disabled = true;
+  showError("");
+  try {
+    if (!state.hand) {
+      ui.status.textContent = "Modeller yükleniyor";
+      [state.hand, state.pose] = await createLandmarkers();
+    }
+    ui.status.textContent = "Kamera açılıyor";
+    state.stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    });
+    ui.video.srcObject = state.stream;
+    await ui.video.play();
+    ui.overlay.width = ui.video.videoWidth;
+    ui.overlay.height = ui.video.videoHeight;
+    ui.placeholder.hidden = true;
+
+    state.ws = connectSocket();
+    state.running = true;
+    state.fpsStart = performance.now();
+    ui.status.textContent = "Çalışıyor";
+    ui.toggle.textContent = "Durdur";
+    processFrame();
+  } catch (err) {
+    console.error(err);
+    showError(err.name === "NotAllowedError" ? "Kamera izni verilmedi." : `Başlatılamadı: ${err.message}`);
+    ui.status.textContent = "Hata";
+    stop();
+  } finally {
+    ui.toggle.disabled = false;
+  }
+}
+
+function stop() {
+  state.running = false;
+  if (state.ws) state.ws.close();
+  state.ws = null;
+  if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
+  state.stream = null;
+  ui.video.srcObject = null;
+  ctx.clearRect(0, 0, ui.overlay.width, ui.overlay.height);
+  ui.placeholder.hidden = false;
+  ui.toggle.textContent = "Kamerayı başlat";
+  if (ui.status.textContent !== "Hata") ui.status.textContent = "Durduruldu";
+  Object.keys(ui.chips).forEach((k) => setChip(k, false));
+}
+
+ui.toggle.addEventListener("click", () => (state.running ? stop() : start()));

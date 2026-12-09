@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Elçi | Canlı landmark akışı</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header>
+    <h1>Elçi</h1>
+    <p class="subtitle">Canlı landmark akışı (Sprint 1 iskeleti). Görüntü cihazdan çıkmaz; sunucuya yalnızca koordinatlar gider.</p>
+  </header>
+
+  <main>
+    <section class="stage">
+      <!-- Önizleme yalnızca CSS ile aynalanır; MediaPipe'a ham kare verilir. -->
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div id="placeholder" class="placeholder">Kamera kapalı</div>
+    </section>
+
+    <aside class="panel">
+      <button id="toggle" type="button">Kamerayı başlat</button>
+
+      <dl class="stats">
+        <dt>Durum</dt><dd id="status">Hazır</dd>
+        <dt>Sunucu</dt><dd id="socket">Bağlı değil</dd>
+        <dt>Kare hızı</dt><dd id="fps">-</dd>
+        <dt>MediaPipe</dt><dd id="inference">-</dd>
+        <dt>Gidiş-dönüş</dt><dd id="rtt">-</dd>
+        <dt>Gönderilen / onay / hata</dt><dd id="counts">0 / 0 / 0</dd>
+      </dl>
+
+      <div class="groups">
+        <span id="g-pose" class="chip">Gövde</span>
+        <span id="g-left" class="chip">Sol el</span>
+        <span id="g-right" class="chip">Sağ el</span>
+        <span id="g-valid" class="chip">Normalize</span>
+      </div>
+
+      <p id="error" class="error" hidden></p>
+    </aside>
+  </main>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

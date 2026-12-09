@@ -18,6 +18,8 @@ uvicorn src.api.app:app --reload --port 8000
 
 Open `http://localhost:8000` and press the camera button. The page loads MediaPipe Tasks (`@mediapipe/tasks-vision@1.3.0`) and its models from public CDNs, extracts landmarks in the browser, and streams only coordinates to `ws://localhost:8000/ws/landmarks`. Camera access needs `localhost` or HTTPS.
 
+The server cuts the stream into one-sign clips and returns a prediction per clip. Until a trained model exists it uses a placeholder model and placeholder hospital/pharmacy sign lists (`src/api/inference.py`), so predictions are not meaningful yet.
+
 Tests:
 
 ```bash

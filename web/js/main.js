@@ -114,8 +114,14 @@ function connectSocket() {
   };
   ws.onerror = () => showError("Sunucuya bağlanılamadı. Backend çalışıyor mu?");
   ws.onmessage = (event) => {
-    state.inFlight = Math.max(0, state.inFlight - 1);
     const msg = JSON.parse(event.data);
+    if (msg.type === "segment" || msg.type === "prediction" || msg.type === "scenario") {
+      // Tahmin arayüzü sonraki adımda; şimdilik yalnızca konsola yazılır.
+      console.info("[elci]", msg);
+      return;
+    }
+    // Yalnızca kare yanıtları (ack/error) geri basınç sayacını azaltır.
+    state.inFlight = Math.max(0, state.inFlight - 1);
     if (msg.type === "ack") {
       state.acks++;
       const rtt = Date.now() - msg.ts;

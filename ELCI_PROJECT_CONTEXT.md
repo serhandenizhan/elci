@@ -120,9 +120,10 @@ Deployment: free tier cloud, Hugging Face Spaces or Render (not decided yet). A 
 ### Landmark extraction and contract (MVP)
 
 - **API:** MediaPipe Tasks API (`HandLandmarker` + `PoseLandmarker`) on both Python (offline) and browser JS (live). Both sides stay on matching/compatible versions and upgrade together when newer versions release.
-- **MVP keypoint subset:** two hands (21 + 21 = 42 points) + upper body pose (11-13 key joints: shoulders, elbows, wrists, hips, head reference; ~55 points total). Face landmarks are deferred to a later sprint to keep MVP simple and fast.
-- **Normalization:** center every frame on the shoulder midpoint `(0, 0)` and divide coordinates by shoulder width so camera distance does not skew predictions.
-- **WebSocket payload:** JSON per frame (`{ "ts": <ms>, "pose": [...], "left_hand": [...], "right_hand": [...] }`). Raw video never leaves the browser.
+- **MVP keypoint subset:** two hands (21 + 21 = 42 points) + upper body pose (13 key joints: nose, ears, mouth corners, shoulders, elbows, wrists, hips; 55 points total). Face landmarks are deferred to a later sprint to keep MVP simple and fast.
+- **Canonical orientation and aspect ratio:** unmirrored view (`left_shoulder.x > right_shoulder.x`; browser passes raw frames to MediaPipe and mirrors only the preview with CSS; hand labels are swapped to account for MediaPipe's selfie assumption). Optional `aspect_ratio` (`H / W`, default `1.0`) scales `y` before normalization so 1:1 AUTSL and 16:9 webcams stay geometrically identical without cropping.
+- **Normalization:** scale `y` by `aspect_ratio`, center every frame on the shoulder midpoint `(0, 0)`, and divide `(x, y, z)` by shoulder width so camera distance does not skew predictions.
+- **WebSocket payload:** JSON per frame (`{ "ts": <ms>, "pose": [...], "left_hand": [...], "right_hand": [...], "aspect_ratio": <H/W> }`). Raw video never leaves the browser.
 - **Consistency rule:** offline extraction (Python) and live extraction (browser, JS) must produce matching normalized arrays on shared test fixtures. Keep the normalization spec in one place and test both sides against the same fixtures.
 
 ### Sign recognition

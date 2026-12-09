@@ -1,0 +1,62 @@
+# Datasets and extracted landmarks (never commit)
+data/*
+!data/.gitkeep
+*.npy
+*.npz
+*.parquet
+*.h5
+*.hdf5
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.zip
+*.tar
+*.tar.gz
+
+# Model weights and checkpoints (academic license / large files)
+*.pt
+*.pth
+*.onnx
+*.ckpt
+*.safetensors
+*.bin
+*.tflite
+*.task
+
+# Secrets and local environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Frontend / Node
+node_modules/
+web/node_modules/
+web/dist/
+web/build/
+web/.next/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# OS and IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

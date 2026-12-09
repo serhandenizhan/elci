@@ -25,6 +25,8 @@ pytest -q
 node --test tests/js/*.test.mjs
 ```
 
+CI (`.github/workflows/ci.yml`) runs both suites and a check that no data, weights or secrets are tracked on every pull request.
+
 The JS tests check that the browser normalization in `web/js/landmarks.js` reproduces the Python reference on `tests/fixtures/landmark_sample.json` exactly.
 
 ## Project Docs

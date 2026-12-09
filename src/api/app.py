@@ -7,7 +7,7 @@ işaretlik kliplere böler; biten klip Recognizer'a (model + senaryo filtresi
 
 Uç noktalar:
     GET  /health          canlılık kontrolü
-    GET  /scenarios       senaryolar, sınıf sayıları ve eşikler
+    GET  /scenarios       senaryolar, işaret listeleri ve eşikler
     WS   /ws/landmarks    kare akışı ve kontrol mesajları
     GET  /                web/ klasöründeki statik sayfa
 
@@ -125,7 +125,12 @@ def create_app(
         return {
             "default": GENERAL_SCENARIO,
             "scenarios": [
-                {"name": sc.name, "num_labels": len(sc.labels), "threshold": sc.threshold}
+                {
+                    "name": sc.name,
+                    "num_labels": len(sc.labels),
+                    "labels": list(sc.labels),
+                    "threshold": sc.threshold,
+                }
                 for sc in recognizer.scenarios.values()
             ],
         }

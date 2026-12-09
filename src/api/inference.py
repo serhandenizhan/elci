@@ -151,24 +151,24 @@ class Recognizer:
 # dosyasından seçilecektir.
 
 PLACEHOLDER_LABELS: tuple[str, ...] = (
-    "merhaba", "tesekkurler", "evet", "hayir", "yardim", "lutfen",
-    "doktor", "hemsire", "hastane", "agri", "bas", "karin", "ates",
+    "merhaba", "teşekkürler", "evet", "hayır", "yardım", "lütfen",
+    "doktor", "hemşire", "hastane", "ağrı", "baş", "karın", "ateş",
     "kan", "randevu", "acil",
-    "eczane", "ilac", "recete", "alerji", "su", "gun", "sabah", "aksam",
+    "eczane", "ilaç", "reçete", "alerji", "su", "gün", "sabah", "akşam",
 )
+
+_COMMON = ("merhaba", "teşekkürler", "evet", "hayır", "yardım", "lütfen")
 
 PLACEHOLDER_SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "hospital",
-        ("merhaba", "tesekkurler", "evet", "hayir", "yardim", "lutfen",
-         "doktor", "hemsire", "hastane", "agri", "bas", "karin", "ates",
-         "kan", "randevu", "acil"),
+        _COMMON + ("doktor", "hemşire", "hastane", "ağrı", "baş", "karın", "ateş",
+                   "kan", "randevu", "acil"),
     ),
     Scenario(
         "pharmacy",
-        ("merhaba", "tesekkurler", "evet", "hayir", "yardim", "lutfen",
-         "eczane", "ilac", "recete", "alerji", "agri", "bas", "ates",
-         "su", "gun", "sabah", "aksam"),
+        _COMMON + ("eczane", "ilaç", "reçete", "alerji", "ağrı", "baş", "ateş",
+                   "su", "gün", "sabah", "akşam"),
     ),
 )
 

@@ -282,6 +282,6 @@ def test_scenarios_endpoint() -> None:
     data = client.get("/scenarios").json()
     assert data["default"] == GENERAL_SCENARIO
     assert data["scenarios"] == [
-        {"name": GENERAL_SCENARIO, "num_labels": 3, "threshold": 0.5},
-        {"name": "s", "num_labels": 2, "threshold": 0.7},
+        {"name": GENERAL_SCENARIO, "num_labels": 3, "labels": ["a", "b", "c"], "threshold": 0.5},
+        {"name": "s", "num_labels": 2, "labels": ["b", "c"], "threshold": 0.7},
     ]

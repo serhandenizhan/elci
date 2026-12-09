@@ -25,6 +25,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      # mediapipe'ın yerel kütüphanesi Linux'ta EGL/GL ister; runner'da yüklü değil.
+      - name: Install system libraries for mediapipe
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libgles2
       - run: pip install -r requirements.txt
       - run: pytest -q
 

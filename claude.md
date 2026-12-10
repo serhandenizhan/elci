@@ -9,9 +9,9 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 ## Current Status
 
 - 2026-12-09: PR #1 (`feat/landmark-extraction`) merged into `main`.
-- 2026-12-09: `feat/live-landmark-stream` (Person B, Sprint 1): browser camera to MediaPipe to WebSocket to FastAPI pipeline works end to end. 91/91 pytest and 13/13 Node tests passing. Verified with a real webcam. PR open for Person A review.
-- 2026-12-09: `feat/sign-prediction-pipeline` (Person B, stacked on `feat/live-landmark-stream`): server-side sign segmentation, proposed model interface, scenario filter and confidence threshold with a dummy model. 133/133 pytest passing. Model interface awaits Person A's agreement.
-- 2026-12-09: `feat/prediction-ui` (Person B, stacked on `feat/sign-prediction-pipeline`): prediction UI with scenario picker, recording indicator, result card, "Could you repeat?" state, history and scenario vocabulary. 133/133 pytest and 21/21 Node tests passing. Verified with a real webcam.
+- 2026-12-09: Person B's live landmark stream, sign prediction pipeline and prediction UI merged into `main` (PR #2 and PR #5, with Person A's review fixes: segmenter `max_frames`, input validation, reconnect timer, confidence bar clamp). 139/139 pytest and 21/21 Node tests passing.
+- 2026-12-10: Person B reviewed Person A's open PRs #6 (batch extraction), #7 (model skeleton) and #8 (hand label swap removal). Suggested merge order: #8, #6, #7.
+- 2026-12-10: `fix/pin-models-and-socket-status` (Person B): MediaPipe model files pinned to version 1 with SHA-256 checks in the browser; server status now shows "Bağlı değil" after stopping the camera. 139/139 pytest and 26/26 Node tests passing.
 - GitHub remote live at `https://github.com/serhandenizhan/elci` with protected `main` branch.
 
 ## Completed
@@ -37,14 +37,13 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 - Language: English for code, identifiers, commits, and docs; Turkish for code comments. No em dashes in `.md` or `.docx` files.
 - Sprint 1 web page uses plain HTML + ES modules (no build step), served by FastAPI. The long-term frontend framework is still open.
 - Proposed model contract (pending Person A): input normalized `(T, 55, 3)` float32 landmarks and `(T, 55)` bool mask for one sign clip, variable `T`; output `(C,)` calibrated (temperature-scaled) logits in `labels` order. The API applies the scenario filter, softmax and threshold. Confidence thresholds must be tuned per scenario on validation data.
-- Browser models: `hand_landmarker` (float16) and `pose_landmarker_lite` (float16) from Google's model bucket. Offline extraction should use the same model variants (to confirm with Person A).
+- Browser models: `hand_landmarker` (float16) and `pose_landmarker_lite` (float16), pinned to version 1 of Google's model bucket (never `/latest/`). URLs and SHA-256 values live in `web/js/models.js`; the browser refuses a file with a different hash. Offline extraction uses the same files (PR #6 records their SHA-256 in `summary.json`): hand `fbc2a300...`, pose lite `59929e1d...`. Changing a model is done on both sides together.
 
 ## Next Step
 
-- Person A reviews the `feat/live-landmark-stream` PR and the model interface in `src/api/inference.py`.
+- Person A: address review notes on PRs #6, #7, #8 (update the context file in #8, train/serve clip trimming, CI job with CPU torch) and merge in order #8, #6, #7.
 - Person B: tune segmentation (`end_gap_ms`, `max_wrist_y`) with real signing on a webcam; record real fps and latency numbers under `experiments/`.
 - Shared: replace placeholder scenario lists with 30-50 AUTSL signs per scenario once label files are available.
-- Confirm pose model variant (lite vs. full) shared by offline and browser extraction.
 - Measure real fps and end-to-end latency on a real webcam (not measurable in a headless preview).
 - Obtain AUTSL CodaLab keys and BosphorusSign22k EULA access; test extractor on real sample videos.
 - Browser normalization parity against `tests/fixtures/landmark_sample.json` is done (`tests/js/`); next is a real-video cross-check once AUTSL samples are available.

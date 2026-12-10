@@ -5,10 +5,13 @@ Girdi sözleşmesi src/preprocessing ile aynıdır:
                genişliği birimli).
     mask:      (T, 55) bool; False noktaların değeri 0.0.
 
-.npz dosyaları src/extraction/mediapipe_extractor.save_npz çıktısıdır;
-"normalized" / "normalized_mask" anahtarları okunur. Bunlar yoksa
-"landmarks" / "mask" anahtarları denenir. Etiketler dosyada değil, dışarıdan
-verilen kayıt listesindedir (manifest).
+.npz dosyaları src/extraction/batch.py çıktısıdır. Okuma sırası:
+    1. "normalized" varsa doğrudan kullanılır (maske: "normalized_mask",
+       yoksa "mask").
+    2. Yoksa HAM "landmarks" + "mask" + "aspect_ratio" ile
+       normalize_sequence uygulanır. aspect_ratio yoksa ValueError: ham veri
+       sessizce normalize edilmiş gibi kullanılmaz (train-serve skew).
+Etiketler dosyada değil, dışarıdan verilen kayıt listesindedir (manifest).
 
 Batch sözleşmesi (collate_fn çıktısı):
     landmarks: (B, T_max, 55, 3) float32
@@ -29,12 +32,8 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from src.preprocessing.normalize import normalize_sequence
 from src.preprocessing.schema import NUM_COORDS, NUM_LANDMARKS
-
-NPZ_KEYS: tuple[tuple[str, str], ...] = (
-    ("normalized", "normalized_mask"),
-    ("landmarks", "mask"),
-)
 
 
 def validate_clip(landmarks: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -77,12 +76,28 @@ def resample_clip(
 
 
 def load_npz_clip(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
-    """Bir .npz landmark klibini yükler (normalize dizi + maske)."""
+    """Bir .npz landmark klibini yükler ve normalize edilmiş halde döner."""
     with np.load(Path(path), allow_pickle=False) as data:
-        for lm_key, mk_key in NPZ_KEYS:
-            if lm_key in data.files and mk_key in data.files:
-                return validate_clip(data[lm_key], data[mk_key])
-    raise KeyError(f"{path}: expected keys {NPZ_KEYS}")
+        files = set(data.files)
+        if "normalized" in files:
+            mask_key = "normalized_mask" if "normalized_mask" in files else "mask"
+            if mask_key not in files:
+                raise KeyError(f"{path}: 'normalized' needs 'normalized_mask' or 'mask'")
+            return validate_clip(data["normalized"], data[mask_key])
+        if {"landmarks", "mask"} <= files:
+            if "aspect_ratio" not in files:
+                raise ValueError(
+                    f"{path}: raw 'landmarks' need 'aspect_ratio' to be normalized; "
+                    "refusing to use raw values as normalized"
+                )
+            raw, mask = validate_clip(data["landmarks"], data["mask"])
+            aspect = np.asarray(data["aspect_ratio"], dtype=np.float64)
+            if aspect.size != 1 and aspect.shape != (raw.shape[0],):
+                raise ValueError(f"{path}: aspect_ratio must be a scalar or (T,)")
+            aspect = float(aspect) if aspect.size == 1 else aspect
+            norm, norm_mask = normalize_sequence(raw, mask, aspect_ratio=aspect)
+            return validate_clip(norm, norm_mask)
+    raise KeyError(f"{path}: expected 'normalized' or raw 'landmarks' + 'mask' + 'aspect_ratio'")
 
 
 @dataclass(frozen=True)
@@ -96,6 +111,22 @@ class AugmentConfig:
     joint_drop_prob: float = 0.05  # nokta başına maskeleme olasılığı
     frame_drop_prob: float = 0.05  # kare başına tamamen maskeleme olasılığı
     min_frames: int = 4  # artırma sonrası en az kare sayısı
+
+    def __post_init__(self) -> None:
+        # Sınırlar bozuk ayarın sessizce çalışmasını engeller.
+        if not 0.0 <= self.scale_range < 1.0:
+            raise ValueError("scale_range must be in [0, 1)")
+        if not 0.0 <= self.rotation_deg <= 180.0:
+            raise ValueError("rotation_deg must be in [0, 180]")
+        if not 0.0 <= self.speed_range < 1.0:
+            raise ValueError("speed_range must be in [0, 1)")
+        if not 0.0 < self.min_crop_ratio <= 1.0:
+            raise ValueError("min_crop_ratio must be in (0, 1]")
+        for name in ("joint_drop_prob", "frame_drop_prob"):
+            if not 0.0 <= getattr(self, name) <= 1.0:
+                raise ValueError(f"{name} must be in [0, 1]")
+        if self.min_frames < 1:
+            raise ValueError("min_frames must be >= 1")
 
 
 def augment_clip(

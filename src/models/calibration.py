@@ -65,6 +65,9 @@ class TemperatureScaler(nn.Module):
             return loss
 
         optimizer.step(closure)
+        if not bool(torch.isfinite(log_t)):
+            # Optimizasyon patlarsa güvenli geri dönüş: T = 1.0 (ölçekleme yok).
+            log_t = torch.zeros((), dtype=torch.float64)
         with torch.no_grad():
             # Aşırı değerlere karşı makul aralıkta tutulur.
             value = log_t.clamp(float(np.log(1e-2)), float(np.log(1e2)))

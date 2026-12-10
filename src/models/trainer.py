@@ -135,7 +135,14 @@ def save_checkpoint(
         "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
         "extra": extra or {},
     }
-    torch.save(payload, path)
+    # Atomik yazma: geçici dosyaya yaz, sonra yerine taşı (yarım dosya kalmaz).
+    tmp = path.with_name(f".tmp-{os.getpid()}-{path.name}")
+    try:
+        torch.save(payload, tmp)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
     return path
 
 
@@ -187,6 +194,10 @@ def train(
     """Modeli eğitir, en iyi checkpoint'i kaydeder, kalibre eder, özet yazar."""
     if len(labels) != model_config.num_classes:
         raise ValueError("len(labels) must equal model_config.num_classes")
+    if train_config.epochs < 1:
+        raise ValueError("epochs must be >= 1")
+    if len(train_dataset) == 0 or len(val_dataset) == 0:
+        raise ValueError("train_dataset and val_dataset must not be empty")
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     set_seed(train_config.seed)
@@ -236,6 +247,10 @@ def train(
             stale += 1
             if stale >= train_config.patience:
                 break
+
+    if best_epoch == 0:
+        # Hiçbir epoch iyileşme göstermediyse (ör. kayıp NaN/Inf) eski best.pt yüklenmez.
+        raise RuntimeError("training produced no valid best epoch (validation loss never finite)")
 
     # En iyi ağırlıklar geri yüklenir, doğrulama logitleri ile kalibrasyon yapılır.
     best = load_checkpoint(ckpt_path)

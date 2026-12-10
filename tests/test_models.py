@@ -37,6 +37,7 @@ from src.models.dataset import (  # noqa: E402
     resample_clip,
 )
 from src.models.predictor import TorchSignPredictor  # noqa: E402
+from src.preprocessing.normalize import normalize_sequence  # noqa: E402
 from src.models.trainer import (  # noqa: E402
     TrainConfig,
     load_checkpoint,
@@ -165,6 +166,53 @@ def test_npz_dataset_reads_extractor_keys(tmp_path) -> None:
     ds = NpzClipDataset([path], [1])
     item = ds[0]
     assert item["landmarks"].shape == (10, 55, 3) and int(item["label"]) == 1
+
+
+def raw_clip(t: int = 12):
+    """Omuzları geçerli, normalize edilmemiş ham klip (batch.py biçimi)."""
+    rng = np.random.default_rng(4)
+    lm = rng.uniform(0.2, 0.8, size=(t, 55, 3)).astype(np.float32)
+    lm[:, 5, 0], lm[:, 6, 0] = 0.6, 0.4  # sol omuz x > sağ omuz x
+    lm[:, 5, 1] = lm[:, 6, 1] = 0.5
+    return lm, np.ones((t, 55), dtype=bool)
+
+
+def test_npz_raw_landmarks_are_normalized_with_aspect_ratio(tmp_path) -> None:
+    lm, mk = raw_clip()
+    path = tmp_path / "raw.npz"
+    np.savez_compressed(path, landmarks=lm, mask=mk, aspect_ratio=np.float64(0.5625))
+    got_lm, got_mk = load_npz_clip(path)
+    exp_lm, exp_mk = normalize_sequence(lm, mk, aspect_ratio=0.5625)
+    np.testing.assert_allclose(got_lm, exp_lm.astype(np.float32), atol=1e-6)
+    np.testing.assert_array_equal(got_mk, exp_mk)
+    assert not np.allclose(got_lm, lm)  # ham değer sessizce geçmemeli
+
+
+def test_npz_raw_landmarks_without_aspect_ratio_raise(tmp_path) -> None:
+    lm, mk = raw_clip()
+    path = tmp_path / "raw_no_aspect.npz"
+    np.savez_compressed(path, landmarks=lm, mask=mk)
+    with pytest.raises(ValueError, match="aspect_ratio"):
+        load_npz_clip(path)
+
+
+def test_npz_normalized_key_takes_precedence(tmp_path) -> None:
+    lm, mk = raw_clip()
+    norm, norm_mask = normalize_sequence(lm, mk)
+    path = tmp_path / "both.npz"
+    np.savez_compressed(path, normalized=norm.astype(np.float32), mask=mk, landmarks=lm)
+    got, _ = load_npz_clip(path)
+    np.testing.assert_allclose(got, norm.astype(np.float32), atol=1e-6)
+
+
+def test_augment_config_validates_bounds() -> None:
+    for bad in (
+        dict(scale_range=-0.1), dict(scale_range=1.0), dict(rotation_deg=200.0),
+        dict(speed_range=1.0), dict(min_crop_ratio=0.0), dict(min_crop_ratio=1.5),
+        dict(joint_drop_prob=1.2), dict(frame_drop_prob=-0.1), dict(min_frames=0),
+    ):
+        with pytest.raises(ValueError):
+            AugmentConfig(**bad)
 
 
 # --- Mimariler --------------------------------------------------------------
@@ -373,3 +421,54 @@ def test_select_device_respects_preference(monkeypatch) -> None:
     monkeypatch.delenv("ELCI_DEVICE")
     expected = "mps" if torch.backends.mps.is_available() else "cpu"
     assert select_device("auto").type == expected
+
+
+def test_train_rejects_invalid_setup(tmp_path) -> None:
+    ds = synthetic_dataset(8, seed=0)
+    empty = LandmarkClipDataset([], [])
+    cfg = small_config("bilstm")
+    with pytest.raises(ValueError):
+        train(cfg, TrainConfig(epochs=0, device="cpu"), ds, ds, LABELS, tmp_path / "a")
+    with pytest.raises(ValueError):
+        train(cfg, TrainConfig(epochs=1, device="cpu"), empty, ds, LABELS, tmp_path / "b")
+    with pytest.raises(ValueError):
+        train(cfg, TrainConfig(epochs=1, device="cpu"), ds, empty, LABELS, tmp_path / "c")
+
+
+def test_train_raises_when_no_valid_best_epoch_and_keeps_old_checkpoint(tmp_path, monkeypatch) -> None:
+    out = tmp_path / "run"
+    first = run_smoke("bilstm", out)
+    before = first.checkpoint_path.read_bytes()
+    # Doğrulama kaybı hep NaN: hiçbir epoch "en iyi" sayılmamalı.
+    import src.models.trainer as trainer_mod
+
+    real = trainer_mod._run_epoch
+
+    def nan_val(model, loader, device, loss_fn, optimizer, grad_clip):
+        loss, acc = real(model, loader, device, loss_fn, optimizer, grad_clip)
+        return (loss, acc) if optimizer is not None else (float("nan"), acc)
+
+    monkeypatch.setattr(trainer_mod, "_run_epoch", nan_val)
+    train_ds = synthetic_dataset(16, seed=0)
+    val_ds = synthetic_dataset(8, seed=1)
+    tcfg = TrainConfig(seed=0, epochs=2, batch_size=8, device="cpu")
+    with pytest.raises(RuntimeError, match="no valid best epoch"):
+        train(small_config("bilstm"), tcfg, train_ds, val_ds, LABELS, out)
+    assert first.checkpoint_path.read_bytes() == before
+
+
+def test_save_checkpoint_is_atomic_and_leaves_no_temp_files(tmp_path) -> None:
+    cfg = small_config("bilstm")
+    model = build_model(cfg)
+    path = save_checkpoint(tmp_path / "m.pt", model, cfg, LABELS)
+    save_checkpoint(path, model, cfg, LABELS, temperature=1.5)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["m.pt"]
+    assert load_checkpoint(path)["temperature"] == 1.5
+
+
+def test_temperature_scaler_falls_back_when_optimizer_diverges() -> None:
+    scaler = TemperatureScaler()
+    # Tüm örnekler tek sınıf ve sonsuza yakın ayrım: sonuç yine sonlu ve pozitif olmalı.
+    logits = np.tile(np.array([[1e6, 0.0, 0.0]]), (5, 1))
+    t = scaler.fit(logits, np.zeros(5, dtype=int))
+    assert np.isfinite(t) and t > 0

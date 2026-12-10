@@ -14,6 +14,9 @@ Kural (MVP, canlı testlerde ayarlanacak):
 - RECORDING: her kare eklenir. Son aktif kareden sonra end_gap_ms boyunca
   aktif kare gelmezse işaret biter. Klip son aktif karede kesilir (sondaki
   boş kareler atılır). Süre max_duration_ms'i aşarsa işaret zorla biter.
+  İki kare arasında end_gap_ms'ten uzun boşluk varsa (sekme arka planda,
+  kamera takıldı) klip boşluktan önceki karede biter ("frame_gap"); yeni
+  kare boşta gelmiş gibi işlenir. Boşluğun içi bilinmediği için birleştirilmez.
 - Süresi min_duration_ms'ten kısa klip gürültü sayılır ve atılır.
 
 Süreler istemcinin ts değerine (ms) göre ölçülür; kare hızından bağımsızdır.
@@ -146,22 +149,12 @@ class SignSegmenter:
         events: list[SegmentEvent] = []
 
         if not self._recording:
-            if not active:
-                self._streak.clear()
-                return events
-            # Uzun boşluk sonrası gelen aktif kare eski seriyle birleştirilmez.
-            if self._streak.ts and ts - self._streak.ts[-1] >= cfg.end_gap_ms:
-                self._streak.clear()
-            self._streak.append(ts, landmarks, mask, True)
-            if len(self._streak.ts) < cfg.start_frames:
-                return events
-            self._recording = True
-            self._clip = self._streak
-            self._streak = _Buffer()
-            self._last_active_ts = ts
-            events.append(SegmentEvent("start", ts=self._clip.ts[0]))
-            # Başlangıç kareleri tek başına süre sınırını aşamaz; yine de kontrol edilir.
-            events.extend(self._check_max(ts))
+            return self._push_idle(ts, landmarks, mask, active)
+
+        # Uzun kare boşluğu: klip boşluktan önce biter, bu kare boştaymış gibi işlenir.
+        if ts - self._clip.ts[-1] >= cfg.end_gap_ms:
+            events.append(self._finish(self._clip.ts[-1], reason="frame_gap"))
+            events.extend(self._push_idle(ts, landmarks, mask, active))
             return events
 
         if active:
@@ -171,6 +164,29 @@ class SignSegmenter:
         if not active and ts - self._last_active_ts >= cfg.end_gap_ms:
             events.append(self._finish(ts, reason="hands_down"))
             return events
+        events.extend(self._check_max(ts))
+        return events
+
+    def _push_idle(
+        self, ts: int, landmarks: np.ndarray, mask: np.ndarray, active: bool
+    ) -> list[SegmentEvent]:
+        cfg = self.config
+        events: list[SegmentEvent] = []
+        if not active:
+            self._streak.clear()
+            return events
+        # Uzun boşluk sonrası gelen aktif kare eski seriyle birleştirilmez.
+        if self._streak.ts and ts - self._streak.ts[-1] >= cfg.end_gap_ms:
+            self._streak.clear()
+        self._streak.append(ts, landmarks, mask, True)
+        if len(self._streak.ts) < cfg.start_frames:
+            return events
+        self._recording = True
+        self._clip = self._streak
+        self._streak = _Buffer()
+        self._last_active_ts = ts
+        events.append(SegmentEvent("start", ts=self._clip.ts[0]))
+        # Başlangıç kareleri tek başına süre sınırını aşamaz; yine de kontrol edilir.
         events.extend(self._check_max(ts))
         return events
 

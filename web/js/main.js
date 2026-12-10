@@ -9,6 +9,7 @@ import {
 
 import { buildPayload } from "./landmarks.js";
 import { MODELS, fetchVerifiedModel } from "./models.js";
+import { MVP_LATENCY_MS, MetricsRecorder, reportFilename } from "./metrics.js";
 import {
   addToHistory,
   describeDiscard,
@@ -23,7 +24,8 @@ import {
 } from "./prediction-view.js";
 
 // Sürüm Python tarafındaki mediapipe==1.3.0 ile aynı tutulur (requirements.txt).
-const WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm";
+const TASKS_VISION_VERSION = "1.3.0";
+const WASM_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${TASKS_VISION_VERSION}/wasm`;
 // Model dosyaları (.task) repoya girmez; sabit sürümleri ve SHA-256 değerleri
 // web/js/models.js içindedir. Çevrimdışı çıkarım aynı dosyaları kullanır.
 
@@ -46,6 +48,9 @@ const ui = {
   counts: $("counts"),
   error: $("error"),
   latency: $("latency"),
+  delegate: $("delegate"),
+  measure: $("measure"),
+  measureInfo: $("measure-info"),
   stage: $("stage"),
   recBadge: $("rec-badge"),
   scenario: $("scenario"),
@@ -85,6 +90,10 @@ const state = {
   scenarios: [],
   history: [],
   recording: false,
+  delegate: null,
+  // Ölçüm modu: süreleri kaydeder, bitince JSON indirir.
+  recorder: new MetricsRecorder(),
+  measureTimer: null,
 };
 
 function showError(message) {
@@ -141,7 +150,13 @@ function handlePrediction(msg) {
   state.history = addToHistory(state.history, msg);
   renderHistory(ui.history, ui.historyEmpty, state.history);
   // İşaretin son aktif karesinden sonucun ekrana gelmesine kadar geçen süre.
-  ui.latency.textContent = `${Date.now() - msg.clip.ts_end} ms`;
+  // Bir sonraki çizim karesinde ölçülür (sonuç DOM'a yazıldıktan sonra).
+  requestAnimationFrame(() => {
+    const resultMs = Date.now() - msg.clip.ts_end;
+    ui.latency.textContent = `${resultMs} ms`;
+    state.recorder.recordPrediction(performance.now(), msg, resultMs);
+    updateMeasureInfo();
+  });
 }
 
 // Önce GPU denenir; desteklenmezse CPU'ya düşülür.
@@ -173,12 +188,17 @@ async function createLandmarkers() {
         minTrackingConfidence: MIN_CONFIDENCE,
       }),
     ]);
+  let result;
   try {
-    return await make("GPU");
+    result = await make("GPU");
+    state.delegate = "GPU";
   } catch (err) {
     console.warn("GPU delegate failed, falling back to CPU", err);
-    return make("CPU");
+    result = await make("CPU");
+    state.delegate = "CPU";
   }
+  ui.delegate.textContent = state.delegate;
+  return result;
 }
 
 function connectSocket() {
@@ -215,6 +235,7 @@ function connectSocket() {
     if (msg.type === "segment") {
       if (msg.state === "start") updateRecording(true);
       if (msg.state === "discard") {
+        state.recorder.recordDiscard();
         updateRecording(false);
         renderResult(ui.result, describeDiscard());
       }
@@ -226,6 +247,7 @@ function connectSocket() {
     if (msg.type === "ack") {
       state.acks++;
       const rtt = Date.now() - msg.ts;
+      state.recorder.recordRtt(rtt);
       state.rttAvg = state.rttAvg === null ? rtt : state.rttAvg * 0.9 + rtt * 0.1;
       ui.rtt.textContent = `${state.rttAvg.toFixed(1)} ms`;
       setChip("pose", msg.groups.pose);
@@ -253,7 +275,9 @@ function drawPoints(points, color) {
   }
 }
 
-function processFrame() {
+// requestVideoFrameCallback ikinci argümanda kare bilgisini verir; captureTime
+// (kameranın kareyi yakaladığı an) Chrome'da kamera akışları için doludur.
+function processFrame(_now, metadata) {
   if (!state.running) return;
   const video = ui.video;
 
@@ -272,11 +296,17 @@ function processFrame() {
     const started = performance.now();
     const handResult = state.hand.detectForVideo(video, detectTs);
     const poseResult = state.pose.detectForVideo(video, detectTs);
-    ui.inference.textContent = `${(performance.now() - started).toFixed(1)} ms`;
+    const inferenceMs = performance.now() - started;
+    ui.inference.textContent = `${inferenceMs.toFixed(1)} ms`;
+    const captureLagMs =
+      metadata && typeof metadata.captureTime === "number" && metadata.captureTime > 0
+        ? performance.now() - metadata.captureTime
+        : null;
 
     // aspect_ratio = H / W (sözleşme). ts: duvar saati ms; gidiş-dönüş için yankılanır.
     const aspectRatio = video.videoHeight / video.videoWidth;
-    const payload = buildPayload(Date.now(), poseResult, handResult, aspectRatio);
+    const ts = Date.now();
+    const payload = buildPayload(ts, poseResult, handResult, aspectRatio);
 
     ctx.clearRect(0, 0, ui.overlay.width, ui.overlay.height);
     drawPoints(payload.pose, "#4fc3f7");
@@ -284,12 +314,14 @@ function processFrame() {
     drawPoints(payload.right_hand, "#ffb74d");
 
     const ws = state.ws;
-    if (ws && ws.readyState === WebSocket.OPEN && state.inFlight < MAX_IN_FLIGHT) {
+    const canSend = Boolean(ws && ws.readyState === WebSocket.OPEN && state.inFlight < MAX_IN_FLIGHT);
+    if (canSend) {
       ws.send(JSON.stringify(payload));
       state.inFlight++;
       state.sent++;
       updateCounts();
     }
+    state.recorder.recordFrame(performance.now(), { ts, inferenceMs, captureLagMs, sent: canSend });
 
     state.fpsFrames++;
     const elapsed = now - state.fpsStart;
@@ -364,6 +396,85 @@ function stop() {
   renderResult(ui.result, describeIdle(false));
 }
 
+// --- Ölçüm modu ---------------------------------------------------------------
+
+function measurementMeta() {
+  const video = ui.video;
+  return {
+    app: "elci-web",
+    user_agent: navigator.userAgent,
+    hardware_concurrency: navigator.hardwareConcurrency ?? null,
+    device_memory_gb: navigator.deviceMemory ?? null,
+    delegate: state.delegate,
+    video: video.videoWidth ? { width: video.videoWidth, height: video.videoHeight } : null,
+    tasks_vision: TASKS_VISION_VERSION,
+    models: {
+      hand: { name: MODELS.hand.name, sha256: MODELS.hand.sha256 },
+      pose: { name: MODELS.pose.name, sha256: MODELS.pose.sha256 },
+    },
+    scenario: state.scenario,
+    max_in_flight: MAX_IN_FLIGHT,
+  };
+}
+
+function fmt(value, unit = " ms") {
+  return value === null || value === undefined ? "-" : `${value}${unit}`;
+}
+
+function updateMeasureInfo() {
+  const r = state.recorder;
+  if (!r.active) return;
+  const secs = Math.round((performance.now() - r.t0) / 1000);
+  ui.measureInfo.textContent = `Kaydediliyor: ${secs} sn, ${r.frames.length} kare, ${r.predictions.length} işaret`;
+}
+
+function downloadJson(data, filename) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function startMeasurement() {
+  state.recorder.start(measurementMeta(), performance.now(), new Date().toISOString());
+  ui.measure.textContent = "Ölçümü bitir ve indir";
+  ui.measure.classList.add("active");
+  updateMeasureInfo();
+  state.measureTimer = setInterval(updateMeasureInfo, 1000);
+}
+
+function stopMeasurement() {
+  const r = state.recorder;
+  clearInterval(state.measureTimer);
+  state.measureTimer = null;
+  // Kamera ölçüm sırasında açıldıysa güncel donanım bilgisi yazılır.
+  const meta = measurementMeta();
+  r.setMeta({ delegate: meta.delegate ?? r.meta.delegate, video: meta.video ?? r.meta.video });
+  r.stop(performance.now(), new Date().toISOString());
+  const report = r.report();
+  downloadJson(report, reportFilename(new Date()));
+  const s = report.summary;
+  const target = s.within_target === null ? "-" : `%${Math.round(s.within_target * 100)}`;
+  // Gecikme yalnızca eller inince biten işaretlerden verilir (bekleme süresi dahil).
+  const nat = s.natural;
+  const natP50 = nat.total_ms.p50 ?? nat.result_ms.p50;
+  const natP95 = nat.total_ms.p95 ?? nat.result_ms.p95;
+  const forced = s.signs - nat.signs;
+  ui.measureInfo.textContent =
+    `Son ölçüm: ${fmt(s.fps, " fps")}, ${s.signs} işaret (${nat.signs} doğal bitiş` +
+    `${forced ? `, ${forced} zorla kesildi` : ""}), ` +
+    `kameradan ekrana p50 ${fmt(natP50)} / p95 ${fmt(natP95)}, ` +
+    `${MVP_LATENCY_MS / 1000} s altı: ${target}`;
+  ui.measure.textContent = "Ölçümü başlat";
+  ui.measure.classList.remove("active");
+}
+
+ui.measure.addEventListener("click", () => (state.recorder.active ? stopMeasurement() : startMeasurement()));
 ui.toggle.addEventListener("click", () => (state.running ? stop() : start()));
 ui.scenario.addEventListener("change", () => applyScenario(ui.scenario.value));
 ui.clearHistory.addEventListener("click", () => {

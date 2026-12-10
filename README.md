@@ -8,6 +8,27 @@ Hybrid edge + cloud:
 - Browser extracts hand and upper-body pose landmarks with MediaPipe Tasks API (raw video never leaves the device).
 - FastAPI + WebSocket backend runs sign recognition (PyTorch LSTM / Transformer), scenario filtering, calibrated confidence thresholding, and sentence generation.
 
+## Running Locally
+
+```bash
+python -m venv ~/.venvs/elci && source ~/.venvs/elci/bin/activate
+pip install -r requirements.txt
+uvicorn src.api.app:app --reload --port 8000
+```
+
+Open `http://localhost:8000` and press the camera button. The page loads MediaPipe Tasks (`@mediapipe/tasks-vision@1.3.0`) and its models from public CDNs, extracts landmarks in the browser, and streams only coordinates to `ws://localhost:8000/ws/landmarks`. Camera access needs `localhost` or HTTPS.
+
+Tests:
+
+```bash
+pytest -q
+node --test tests/js/*.test.mjs
+```
+
+CI (`.github/workflows/ci.yml`) runs both suites and a check that no data, weights or secrets are tracked on every pull request.
+
+The JS tests check that the browser normalization in `web/js/landmarks.js` reproduces the Python reference on `tests/fixtures/landmark_sample.json` exactly.
+
 ## Project Docs
 
 - [ELCI_PROJECT_CONTEXT.md](ELCI_PROJECT_CONTEXT.md): Single source of truth for scope, architecture, data, landmark contract, evaluation thresholds, and team roles.

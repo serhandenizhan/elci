@@ -93,7 +93,8 @@ export function renderResult(els, view) {
   els.result.className = `result ${view.state}`;
   els.label.textContent = view.title;
   els.sub.textContent = view.subtitle;
-  els.bar.style.width = `${Math.round(view.confidence * 100)}%`;
+  const pct = Math.round(Math.min(1, Math.max(0, Number(view.confidence) || 0)) * 100);
+  els.bar.style.width = `${pct}%`;
   els.candidates.replaceChildren(
     ...view.candidates.map((text) => {
       const li = document.createElement("li");

@@ -46,6 +46,7 @@ const state = {
   hand: null,
   pose: null,
   ws: null,
+  reconnectTimer: null,
   lastVideoTime: -1,
   lastDetectTs: 0,
   inFlight: 0,
@@ -105,12 +106,21 @@ function connectSocket() {
   const ws = new WebSocket(`${scheme}://${location.host}/ws/landmarks`);
   ui.socket.textContent = "Bağlanıyor";
   ws.onopen = () => {
+    if (state.ws !== ws) return;
+    showError("");
     ui.socket.textContent = "Bağlı";
     state.inFlight = 0;
   };
   ws.onclose = () => {
+    if (state.ws !== ws) return;
     ui.socket.textContent = "Bağlı değil";
-    if (state.running) setTimeout(() => state.running && (state.ws = connectSocket()), 1000);
+    if (state.running) {
+      if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = setTimeout(() => {
+        state.reconnectTimer = null;
+        if (state.running) state.ws = connectSocket();
+      }, 1000);
+    }
   };
   ws.onerror = () => showError("Sunucuya bağlanılamadı. Backend çalışıyor mu?");
   ws.onmessage = (event) => {
@@ -155,7 +165,12 @@ function processFrame() {
   if (!state.running) return;
   const video = ui.video;
 
-  if (video.readyState >= 2 && video.currentTime !== state.lastVideoTime) {
+  if (
+    video.readyState >= 2 &&
+    video.videoWidth > 0 &&
+    video.videoHeight > 0 &&
+    video.currentTime !== state.lastVideoTime
+  ) {
     state.lastVideoTime = video.currentTime;
     // detectForVideo kesin artan zaman damgası ister.
     const now = performance.now();
@@ -234,8 +249,14 @@ async function start() {
 
 function stop() {
   state.running = false;
-  if (state.ws) state.ws.close();
+  // Bekleyen yeniden bağlanma zamanlayıcısını iptal et (çift soket yarışını önler).
+  if (state.reconnectTimer) {
+    clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = null;
+  }
+  const ws = state.ws;
   state.ws = null;
+  if (ws) ws.close();
   if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
   state.stream = null;
   ui.video.srcObject = null;

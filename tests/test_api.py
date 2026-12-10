@@ -6,10 +6,12 @@ import copy
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 from src.api.app import MAX_MESSAGE_BYTES, create_app, process_message
+from src.api.inference import GENERAL_SCENARIO, Recognizer, Scenario
 from src.preprocessing.schema import PayloadError
 
 FIXTURE = Path(__file__).parent / "fixtures" / "landmark_sample.json"
@@ -42,7 +44,7 @@ def test_fixture_frames_are_acknowledged(client: TestClient, name: str) -> None:
     assert msg["frame"] == 1
     assert msg["ts"] == payload["ts"]
     assert msg["valid"] is expected_valid
-    assert msg["prediction"] is None
+    assert msg["segment"] == "idle"
     assert msg["server_ms"] >= 0
 
 
@@ -116,10 +118,9 @@ def test_oversized_message_is_rejected() -> None:
 
 def test_frame_counter_increments(client: TestClient) -> None:
     with client.websocket_connect("/ws/landmarks") as ws:
-        frames = []
         for name in ("full_frame", "wide_16x9", "full_pose_33"):
             ws.send_text(json.dumps(_payload(name)))
-            frames.append(ws.receive_json()["frame"])
+        frames = [m["frame"] for m in _drain(ws) if m["type"] == "ack"]
     assert frames == [1, 2, 3]
 
 
@@ -131,3 +132,158 @@ def test_static_page_is_served(tmp_path: Path) -> None:
     assert "<title>t</title>" in resp.text
     # Statik sayfa API yollarını gölgelememeli.
     assert client.get("/health").json() == {"status": "ok"}
+
+
+# --- İşaret kırpma ve tahmin -------------------------------------------
+
+STEP = 33
+
+
+class FixedPredictor:
+    labels = ("a", "b", "c")
+
+    def __init__(self, logits=(4.0, 0.0, 0.0)):
+        self.logits = np.asarray(logits, dtype=np.float64)
+
+    def predict_logits(self, landmarks, mask):
+        return self.logits
+
+
+def _client(predictor=None, scenarios=()) -> TestClient:
+    rec = Recognizer(predictor or FixedPredictor(), list(scenarios), general_threshold=0.5)
+    return TestClient(create_app(web_dir=None, recognizer=rec))
+
+
+def _drain(ws) -> list[dict]:
+    """Gönderilen her şeyin yanıtını toplar.
+
+    Sunucu mesajları sırayla işler; sona bilinmeyen bir kontrol mesajı
+    gönderilir ve onun hata yanıtı gelene kadar okunur.
+    """
+    ws.send_text(json.dumps({"type": "__sync__"}))
+    out = []
+    while True:
+        msg = ws.receive_json()
+        if msg["type"] == "error" and "__sync__" in msg["detail"]:
+            return out
+        out.append(msg)
+
+
+def _run_sign(ws, active_frames=15, idle_frames=12, t0=1_000_000):
+    """Bir işaret yapar; ack dışındaki mesajları sırayla döner."""
+    pattern = [True] * active_frames + [False] * idle_frames
+    for i, active in enumerate(pattern):
+        payload = _payload("full_frame")
+        payload["ts"] = t0 + i * STEP
+        if not active:
+            payload["left_hand"] = None
+            payload["right_hand"] = None
+        ws.send_text(json.dumps(payload))
+    msgs = _drain(ws)
+    assert sum(m["type"] == "ack" for m in msgs) == len(pattern)
+    return [m for m in msgs if m["type"] != "ack"]
+
+
+def test_sign_is_segmented_and_predicted() -> None:
+    client = _client()
+    with client.websocket_connect("/ws/landmarks") as ws:
+        events = _run_sign(ws)
+    start, pred = events
+    assert start == {"type": "segment", "state": "start", "ts": 1_000_000}
+    assert pred["type"] == "prediction"
+    assert pred["status"] == "recognized"
+    assert pred["label"] == "a"
+    assert pred["scenario"] == GENERAL_SCENARIO
+    assert pred["clip"]["frames"] == 15
+    assert pred["clip"]["ts_start"] == 1_000_000
+    assert pred["clip"]["ts_end"] == 1_000_000 + 14 * STEP
+    assert pred["clip"]["end_reason"] == "hands_down"
+    assert pred["server_ms"] >= pred["model_ms"] >= 0
+
+
+def test_ack_reports_recording_state() -> None:
+    client = _client()
+    with client.websocket_connect("/ws/landmarks") as ws:
+        payload = _payload("full_frame")
+        ws.send_text(json.dumps(payload))
+        assert ws.receive_json()["segment"] == "idle"
+        payload["ts"] += STEP
+        ws.send_text(json.dumps(payload))
+        ack, start = _drain(ws)
+        assert ack["segment"] == "recording"
+        assert start["state"] == "start"
+
+
+def test_low_confidence_prediction_asks_to_repeat() -> None:
+    client = _client(FixedPredictor((0.1, 0.0, 0.0)))
+    with client.websocket_connect("/ws/landmarks") as ws:
+        _, pred = _run_sign(ws)
+    assert pred["status"] == "repeat"
+    assert pred["label"] is None
+
+
+def test_set_scenario_changes_filter() -> None:
+    client = _client(FixedPredictor((4.0, 1.0, 0.0)), [Scenario("s", ("b", "c"), threshold=0.5)])
+    with client.websocket_connect("/ws/landmarks") as ws:
+        ws.send_text(json.dumps({"type": "set_scenario", "scenario": "s"}))
+        ack = ws.receive_json()
+        assert ack == {"type": "scenario", "scenario": "s", "labels": ["b", "c"], "threshold": 0.5}
+        _, pred = _run_sign(ws)
+    assert pred["scenario"] == "s"
+    assert pred["label"] == "b"
+
+
+def test_set_scenario_drops_partial_sign() -> None:
+    client = _client()
+    with client.websocket_connect("/ws/landmarks") as ws:
+        payload = _payload("full_frame")
+        for i in range(2):
+            payload["ts"] = 1000 + i * STEP
+            ws.send_text(json.dumps(payload))
+        assert [m.get("state") for m in _drain(ws)] == [None, None, "start"]
+        ws.send_text(json.dumps({"type": "set_scenario", "scenario": GENERAL_SCENARIO}))
+        assert ws.receive_json()["type"] == "scenario"
+        payload["ts"] = 1000 + 2 * STEP
+        ws.send_text(json.dumps(payload))
+        assert ws.receive_json()["segment"] == "idle"
+
+
+@pytest.mark.parametrize(
+    "message, fragment",
+    [
+        ({"type": "set_scenario", "scenario": "nope"}, "unknown scenario"),
+        ({"type": "set_scenario"}, "unknown scenario"),
+        ({"type": "set_scenario", "scenario": []}, "unknown scenario"),
+        ({"type": "set_scenario", "scenario": {}}, "unknown scenario"),
+        ({"type": "dance"}, "unknown message type"),
+    ],
+)
+def test_bad_control_messages(message, fragment) -> None:
+    with _client().websocket_connect("/ws/landmarks") as ws:
+        ws.send_text(json.dumps(message))
+        err = ws.receive_json()
+    assert err["type"] == "error"
+    assert fragment in err["detail"]
+
+
+def test_model_failure_does_not_drop_connection() -> None:
+    class Broken(FixedPredictor):
+        def predict_logits(self, landmarks, mask):
+            raise RuntimeError("boom")
+
+    with _client(Broken()).websocket_connect("/ws/landmarks") as ws:
+        _, err = _run_sign(ws)
+        assert err["type"] == "error"
+        assert "prediction failed: boom" in err["detail"]
+        ws.send_text(json.dumps(_payload("full_frame") | {"ts": 9_000_000}))
+        assert ws.receive_json()["type"] == "ack"
+
+
+def test_scenarios_endpoint() -> None:
+    client = _client(scenarios=[Scenario("s", ("b", "c"), threshold=0.7)])
+    data = client.get("/scenarios").json()
+    assert data["default"] == GENERAL_SCENARIO
+    assert data["scenarios"] == [
+        {"name": GENERAL_SCENARIO, "num_labels": 3, "labels": ["a", "b", "c"], "threshold": 0.5},
+        {"name": "s", "num_labels": 2, "labels": ["b", "c"], "threshold": 0.7},
+    ]

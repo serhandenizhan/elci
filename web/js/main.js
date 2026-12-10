@@ -8,6 +8,18 @@ import {
 } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs";
 
 import { buildPayload } from "./landmarks.js";
+import {
+  addToHistory,
+  describeDiscard,
+  describeIdle,
+  describePrediction,
+  describeRecording,
+  renderHistory,
+  renderResult,
+  renderScenarioOptions,
+  renderVocabulary,
+  setRecording,
+} from "./prediction-view.js";
 
 // Sürüm Python tarafındaki mediapipe==1.3.0 ile aynı tutulur (requirements.txt).
 const WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm";
@@ -36,6 +48,22 @@ const ui = {
   rtt: $("rtt"),
   counts: $("counts"),
   error: $("error"),
+  latency: $("latency"),
+  stage: $("stage"),
+  recBadge: $("rec-badge"),
+  scenario: $("scenario"),
+  result: {
+    result: $("result"),
+    label: $("result-label"),
+    sub: $("result-sub"),
+    bar: $("conf-bar"),
+    candidates: $("candidates"),
+  },
+  history: $("history"),
+  historyEmpty: $("history-empty"),
+  clearHistory: $("clear-history"),
+  vocab: $("vocab"),
+  vocabCount: $("vocab-count"),
   chips: { pose: $("g-pose"), left_hand: $("g-left"), right_hand: $("g-right"), valid: $("g-valid") },
 };
 const ctx = ui.overlay.getContext("2d");
@@ -56,6 +84,10 @@ const state = {
   fpsFrames: 0,
   fpsStart: 0,
   rttAvg: null,
+  scenario: "general",
+  scenarios: [],
+  history: [],
+  recording: false,
 };
 
 function showError(message) {
@@ -69,6 +101,50 @@ function setChip(name, on) {
 
 function updateCounts() {
   ui.counts.textContent = `${state.sent} / ${state.acks} / ${state.errors}`;
+}
+
+function updateRecording(on) {
+  if (on === state.recording) return;
+  state.recording = on;
+  setRecording(ui.stage, ui.recBadge, on);
+  if (on) renderResult(ui.result, describeRecording());
+}
+
+// Senaryo seçildiğinde sözlük güncellenir ve açık bağlantıya bildirilir.
+function applyScenario(name) {
+  state.scenario = name;
+  const sc = state.scenarios.find((s) => s.name === name);
+  if (sc) renderVocabulary(ui.vocab, ui.vocabCount, sc.labels);
+  sendScenario();
+}
+
+function sendScenario() {
+  const ws = state.ws;
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "set_scenario", scenario: state.scenario }));
+  }
+}
+
+async function loadScenarios() {
+  try {
+    const resp = await fetch("/scenarios");
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    state.scenarios = data.scenarios;
+    renderScenarioOptions(ui.scenario, data.scenarios, state.scenario);
+    applyScenario(state.scenario);
+  } catch (err) {
+    showError(`Senaryolar yüklenemedi: ${err.message}`);
+  }
+}
+
+function handlePrediction(msg) {
+  updateRecording(false);
+  renderResult(ui.result, describePrediction(msg));
+  state.history = addToHistory(state.history, msg);
+  renderHistory(ui.history, ui.historyEmpty, state.history);
+  // İşaretin son aktif karesinden sonucun ekrana gelmesine kadar geçen süre.
+  ui.latency.textContent = `${Date.now() - msg.clip.ts_end} ms`;
 }
 
 // Önce GPU denenir; desteklenmezse CPU'ya düşülür.
@@ -110,6 +186,8 @@ function connectSocket() {
     showError("");
     ui.socket.textContent = "Bağlı";
     state.inFlight = 0;
+    // Yeni bağlantı "general" ile başlar; seçili senaryo bildirilir.
+    sendScenario();
   };
   ws.onclose = () => {
     if (state.ws !== ws) return;
@@ -124,8 +202,19 @@ function connectSocket() {
   };
   ws.onerror = () => showError("Sunucuya bağlanılamadı. Backend çalışıyor mu?");
   ws.onmessage = (event) => {
-    state.inFlight = Math.max(0, state.inFlight - 1);
     const msg = JSON.parse(event.data);
+    if (msg.type === "prediction") return handlePrediction(msg);
+    if (msg.type === "segment") {
+      if (msg.state === "start") updateRecording(true);
+      if (msg.state === "discard") {
+        updateRecording(false);
+        renderResult(ui.result, describeDiscard());
+      }
+      return;
+    }
+    if (msg.type === "scenario") return;
+    // Yalnızca kare yanıtları (ack/error) geri basınç sayacını azaltır.
+    state.inFlight = Math.max(0, state.inFlight - 1);
     if (msg.type === "ack") {
       state.acks++;
       const rtt = Date.now() - msg.ts;
@@ -135,9 +224,10 @@ function connectSocket() {
       setChip("left_hand", msg.groups.left_hand);
       setChip("right_hand", msg.groups.right_hand);
       setChip("valid", msg.valid);
+      updateRecording(msg.segment === "recording");
     } else {
       state.errors++;
-      showError(`Sunucu kareyi reddetti: ${msg.detail}`);
+      showError(`Sunucu hatası: ${msg.detail}`);
     }
     updateCounts();
   };
@@ -230,6 +320,7 @@ async function start() {
     state.fpsStart = performance.now();
     ui.status.textContent = "Çalışıyor";
     ui.toggle.textContent = "Durdur";
+    renderResult(ui.result, describeIdle(true));
     processFrame();
   } catch (err) {
     console.error(err);
@@ -259,6 +350,15 @@ function stop() {
   ui.toggle.textContent = "Kamerayı başlat";
   if (ui.status.textContent !== "Hata") ui.status.textContent = "Durduruldu";
   Object.keys(ui.chips).forEach((k) => setChip(k, false));
+  updateRecording(false);
+  renderResult(ui.result, describeIdle(false));
 }
 
 ui.toggle.addEventListener("click", () => (state.running ? stop() : start()));
+ui.scenario.addEventListener("change", () => applyScenario(ui.scenario.value));
+ui.clearHistory.addEventListener("click", () => {
+  state.history = [];
+  renderHistory(ui.history, ui.historyEmpty, state.history);
+});
+
+loadScenarios();

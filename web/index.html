@@ -3,41 +3,74 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Elçi | Canlı landmark akışı</title>
+  <title>Elçi | Canlı işaret tanıma</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <header>
     <h1>Elçi</h1>
-    <p class="subtitle">Canlı landmark akışı (Sprint 1 iskeleti). Görüntü cihazdan çıkmaz; sunucuya yalnızca koordinatlar gider.</p>
+    <p class="subtitle">Türk İşaret Dili prototipi. Görüntü cihazdan çıkmaz; sunucuya yalnızca koordinatlar gider.</p>
+    <p class="notice">Geliştirme sürümü: tahminler şimdilik geçici bir modelden gelir ve anlamlı değildir.</p>
   </header>
 
   <main>
-    <section class="stage">
+    <section id="stage" class="stage">
       <!-- Önizleme yalnızca CSS ile aynalanır; MediaPipe'a ham kare verilir. -->
       <video id="video" playsinline muted></video>
       <canvas id="overlay"></canvas>
       <div id="placeholder" class="placeholder">Kamera kapalı</div>
+      <div id="rec-badge" class="rec-badge" hidden>İşaret kaydediliyor</div>
     </section>
 
     <aside class="panel">
+      <label class="field">
+        <span>Senaryo</span>
+        <select id="scenario">
+          <option value="general">Genel</option>
+        </select>
+      </label>
+
       <button id="toggle" type="button">Kamerayı başlat</button>
 
-      <dl class="stats">
-        <dt>Durum</dt><dd id="status">Hazır</dd>
-        <dt>Sunucu</dt><dd id="socket">Bağlı değil</dd>
-        <dt>Kare hızı</dt><dd id="fps">-</dd>
-        <dt>MediaPipe</dt><dd id="inference">-</dd>
-        <dt>Gidiş-dönüş</dt><dd id="rtt">-</dd>
-        <dt>Gönderilen / onay / hata</dt><dd id="counts">0 / 0 / 0</dd>
-      </dl>
+      <section id="result" class="result idle" aria-live="polite">
+        <p id="result-label" class="result-label">İşaret bekleniyor</p>
+        <p id="result-sub" class="result-sub">Kamerayı başlatın ve bir işaret yapın.</p>
+        <div class="confidence" aria-hidden="true"><div id="conf-bar" class="confidence-bar"></div></div>
+        <ol id="candidates" class="candidates"></ol>
+      </section>
 
-      <div class="groups">
-        <span id="g-pose" class="chip">Gövde</span>
-        <span id="g-left" class="chip">Sol el</span>
-        <span id="g-right" class="chip">Sağ el</span>
-        <span id="g-valid" class="chip">Normalize</span>
-      </div>
+      <section class="history">
+        <div class="history-head">
+          <h2>Son işaretler</h2>
+          <button id="clear-history" type="button" class="link">Temizle</button>
+        </div>
+        <ol id="history" class="history-list"></ol>
+        <p id="history-empty" class="muted">Henüz tanınan işaret yok.</p>
+      </section>
+
+      <details class="vocab">
+        <summary>Bu senaryodaki işaretler (<span id="vocab-count">0</span>)</summary>
+        <ul id="vocab" class="vocab-list"></ul>
+      </details>
+
+      <details class="tech">
+        <summary>Teknik bilgiler</summary>
+        <dl class="stats">
+          <dt>Durum</dt><dd id="status">Hazır</dd>
+          <dt>Sunucu</dt><dd id="socket">Bağlı değil</dd>
+          <dt>Kare hızı</dt><dd id="fps">-</dd>
+          <dt>MediaPipe</dt><dd id="inference">-</dd>
+          <dt>Gidiş-dönüş</dt><dd id="rtt">-</dd>
+          <dt>İşaret sonu → sonuç</dt><dd id="latency">-</dd>
+          <dt>Gönderilen / onay / hata</dt><dd id="counts">0 / 0 / 0</dd>
+        </dl>
+        <div class="groups">
+          <span id="g-pose" class="chip">Gövde</span>
+          <span id="g-left" class="chip">Sol el</span>
+          <span id="g-right" class="chip">Sağ el</span>
+          <span id="g-valid" class="chip">Normalize</span>
+        </div>
+      </details>
 
       <p id="error" class="error" hidden></p>
     </aside>

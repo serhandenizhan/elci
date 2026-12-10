@@ -197,7 +197,7 @@ def create_app(
                         if payload["type"] != "set_scenario":
                             raise PayloadError(f"unknown message type: {payload['type']!r}")
                         name = payload.get("scenario")
-                        if name not in recognizer.scenarios:
+                        if not isinstance(name, str) or name not in recognizer.scenarios:
                             raise PayloadError(
                                 f"unknown scenario: {name!r}; use one of {recognizer.scenario_names()}"
                             )

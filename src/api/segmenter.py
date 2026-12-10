@@ -34,6 +34,7 @@ class SegmenterConfig:
     end_gap_ms: int = 300
     min_duration_ms: int = 250
     max_duration_ms: int = 4000
+    max_frames: int = 240
     max_wrist_y: float | None = None
 
     def __post_init__(self) -> None:
@@ -43,6 +44,8 @@ class SegmenterConfig:
             raise ValueError("need 0 <= min_duration_ms < max_duration_ms")
         if self.end_gap_ms <= 0:
             raise ValueError("end_gap_ms must be > 0")
+        if self.max_frames < self.start_frames:
+            raise ValueError("max_frames must be >= start_frames")
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,9 @@ class SignSegmenter:
             if not active:
                 self._streak.clear()
                 return events
+            # Uzun boşluk sonrası gelen aktif kare eski seriyle birleştirilmez.
+            if self._streak.ts and ts - self._streak.ts[-1] >= cfg.end_gap_ms:
+                self._streak.clear()
             self._streak.append(ts, landmarks, mask, True)
             if len(self._streak.ts) < cfg.start_frames:
                 return events
@@ -178,6 +184,8 @@ class SignSegmenter:
     def _check_max(self, ts: int) -> list[SegmentEvent]:
         if ts - self._clip.ts[0] >= self.config.max_duration_ms:
             return [self._finish(ts, reason="max_duration")]
+        if len(self._clip.ts) >= self.config.max_frames:
+            return [self._finish(ts, reason="max_frames")]
         return []
 
     def _finish(self, ts: int, reason: str) -> SegmentEvent:

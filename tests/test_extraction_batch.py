@@ -341,3 +341,75 @@ def test_cli_rejects_icloud_output_before_loading_models(tmp_path, monkeypatch, 
         "--hand-model", str(tmp_path / "h.task"), "--pose-model", str(tmp_path / "p.task"),
     ])
     assert code == 2 and "iCloud" in capsys.readouterr().err
+
+
+# --- İnceleme bulguları -----------------------------------------------------------
+
+@pytest.mark.parametrize("sample_id", ["../evil", "a/b", ".hidden", "", "a b"])
+def test_direct_sample_construction_validates_sample_id(sample_id):
+    with pytest.raises(ValueError, match="sample_id"):
+        Sample(Path("x.mp4"), "L", "S", sample_id)
+
+
+def test_nosync_must_be_a_directory_suffix():
+    base = Path("/Users/x/Library") / ICLOUD / "elci"
+    # Alt dize olarak geçen ".nosync" korumayı atlatmamalı.
+    with pytest.raises(ValueError, match="iCloud"):
+        check_output_dir(base / "data" / "a.nosync.txt")
+    with pytest.raises(ValueError, match="iCloud"):
+        check_output_dir(base / "my.nosyncish" / "lm")
+    assert check_output_dir(base / "lm.nosync" / "deep") == base / "lm.nosync" / "deep"
+
+
+def test_temp_file_name_contains_pid(videos, tmp_path, monkeypatch):
+    seen = []
+    real_replace = batch.os.replace
+
+    def spy(src, dst):
+        seen.append(Path(src).name)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(batch.os, "replace", spy)
+    run_batch(_samples(videos, ("a",)), tmp_path / "out", FakeExtractor(), log=_quiet)
+    assert seen == [f".tmp-{batch.os.getpid()}-a.npz"]
+
+
+def test_existing_npz_with_wrong_landmark_shape_is_redone(videos, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    np.savez_compressed(
+        out / "a.npz",
+        landmarks=np.zeros((5, 54, 3), np.float32),
+        mask=np.zeros((5, 55), bool),
+        timestamps_ms=np.zeros(5, np.int64),
+        aspect_ratio=np.asarray(1.0),
+    )
+    extractor = FakeExtractor()
+    summary = run_batch(_samples(videos, ("a",)), out, extractor, log=_quiet)
+    assert len(extractor.calls) == 1 and summary["succeeded"] == 1
+    assert load_sample(out / "a.npz")["landmarks"].shape == (5, 55, 3)
+
+
+def test_existing_npz_without_aspect_ratio_is_redone(videos, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    np.savez_compressed(
+        out / "a.npz",
+        landmarks=np.zeros((5, 55, 3), np.float32),
+        mask=np.zeros((5, 55), bool),
+        timestamps_ms=np.zeros(5, np.int64),
+    )
+    extractor = FakeExtractor()
+    summary = run_batch(_samples(videos, ("a",)), out, extractor, log=_quiet)
+    assert len(extractor.calls) == 1 and summary["succeeded"] == 1
+
+
+def test_aspect_ratio_taken_from_first_frame(videos, tmp_path):
+    class Ext(FakeExtractor):
+        def extract_video(self, video_path):
+            payloads = _payloads(3, aspect=0.5)
+            payloads[1]["aspect_ratio"] = 0.9
+            return payloads
+
+    run_batch(_samples(videos, ("a",)), tmp_path / "out", Ext(), log=_quiet)
+    assert load_sample(tmp_path / "out" / "a.npz")["aspect_ratio"] == 0.5

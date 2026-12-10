@@ -73,6 +73,11 @@ class Sample:
     signer_id: str
     sample_id: str
 
+    def __post_init__(self) -> None:
+        # Doğrudan oluşturmada da yol atlatma (../) ve gizli dosya engellenir.
+        if not isinstance(self.sample_id, str) or not _SAMPLE_ID_RE.match(self.sample_id):
+            raise ValueError(f"invalid sample_id: {self.sample_id!r}")
+
 
 # --- Manifest ve klasör okuma ---------------------------------------------
 
@@ -142,13 +147,13 @@ def scan_video_dir(video_dir: str | Path) -> list[Sample]:
 def check_output_dir(out_dir: str | Path, allow_icloud: bool = False) -> Path:
     """Çıktı klasörünü doğrular; iCloud Drive içindeyse reddeder.
 
-    iCloud Drive içinde ve yolunda ".nosync" geçmiyorsa ValueError verir
+    iCloud Drive içinde ve yolunda ".nosync" ile biten bir klasör yoksa ValueError verir
     (binlerce küçük .npz iCloud senkronunu şişirir). allow_icloud=True ile
     aşılır. Sembolik bağlantılar çözülerek denetlenir.
     """
     path = Path(out_dir).expanduser().resolve()
     as_text = path.as_posix()
-    if not allow_icloud and _ICLOUD_MARKER in as_text and ".nosync" not in as_text:
+    if not allow_icloud and _ICLOUD_MARKER in as_text and not any(p.endswith(".nosync") for p in path.parts):
         raise ValueError(
             f"output directory is inside iCloud Drive: {path}. "
             "Use a path containing '.nosync' (e.g. data.nosync/landmarks), "
@@ -166,13 +171,15 @@ def _payloads_to_sample_arrays(payloads: Sequence[Mapping[str, Any]]) -> dict[st
     landmarks = np.zeros((t, NUM_LANDMARKS, NUM_COORDS), dtype=np.float32)
     mask = np.zeros((t, NUM_LANDMARKS), dtype=bool)
     timestamps = np.zeros(t, dtype=np.int64)
+    aspect = 1.0
     for i, payload in enumerate(payloads):
         frame = payload_to_arrays(payload)
         landmarks[i] = frame.landmarks
         mask[i] = frame.mask
         timestamps[i] = frame.ts
-    # En-boy oranı video boyunca sabittir; ilk kareden alınır.
-    aspect = float(payload_to_arrays(payloads[0]).aspect_ratio)
+        if i == 0:
+            # En-boy oranı video boyunca sabittir; ilk kareden alınır.
+            aspect = float(frame.aspect_ratio)
     return {
         "landmarks": landmarks,
         "mask": mask,
@@ -186,7 +193,7 @@ def write_sample_npz(
 ) -> None:
     """Örneği atomik olarak yazar (yarım dosya kalmaz)."""
     arrays = _payloads_to_sample_arrays(payloads)
-    tmp = out_path.with_name(f".tmp-{out_path.name}")
+    tmp = out_path.with_name(f".tmp-{os.getpid()}-{out_path.name}")
     try:
         with tmp.open("wb") as fh:
             np.savez_compressed(
@@ -230,8 +237,16 @@ def _sample_stats(path: Path) -> tuple[int, int]:
     """Kaydedilmiş örnekten (kare sayısı, el görülen kare sayısı) verir."""
     with np.load(path, allow_pickle=False) as data:
         mask = data["mask"]
-        if mask.ndim != 2 or mask.shape[1] != NUM_LANDMARKS or data["landmarks"].shape[0] != mask.shape[0]:
+        landmarks = data["landmarks"]
+        if (
+            mask.ndim != 2
+            or mask.shape[1] != NUM_LANDMARKS
+            or landmarks.shape[1:] != (NUM_LANDMARKS, NUM_COORDS)
+            or landmarks.shape[0] != mask.shape[0]
+        ):
             raise ValueError("unexpected .npz layout")
+        if not np.isfinite(float(data["aspect_ratio"])):
+            raise ValueError("invalid aspect_ratio")
         # Dosya gerçekten okunabilir mi diye zaman damgaları da yüklenir.
         data["timestamps_ms"]
         return int(mask.shape[0]), int(mask[:, _HAND_SLICE].any(axis=1).sum())

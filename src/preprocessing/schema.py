@@ -80,6 +80,10 @@ RIGHT_HAND_SLICE = slice(NUM_POSE + NUM_HAND, NUM_LANDMARKS)
 LEFT_SHOULDER = POSE_NAMES.index("left_shoulder")
 RIGHT_SHOULDER = POSE_NAMES.index("right_shoulder")
 
+# Sözleşme sürümü: düzen, normalizasyon veya yük alanları değişirse artırılır.
+# Çevrimdışı .npz dosyalarına yazılır; eski çıkarımlar böylece ayırt edilir.
+CONTRACT_VERSION = "1"
+
 PAYLOAD_KEYS = frozenset({"ts", "pose", "left_hand", "right_hand"})
 OPTIONAL_PAYLOAD_KEYS = frozenset({"aspect_ratio"})
 DEFAULT_ASPECT_RATIO = 1.0

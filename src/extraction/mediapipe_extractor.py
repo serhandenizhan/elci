@@ -31,6 +31,7 @@ Komut satırı kullanımı (çıktı yalnızca gitignore altındaki data/ içine
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,14 @@ from src.preprocessing.schema import (
 
 DEFAULT_FPS = 30.0
 
+# Tarayıcı (web/js/main.js) ile aynı model türleri:
+#   hand_landmarker/float16 ve pose_landmarker_lite/float16.
+# Model dosyası bu bilgiyle doğrulanamaz (yalnızca beyan edilir); dosyanın
+# kendisi için model_fingerprint() SHA-256 özeti verir.
+HAND_VARIANT = "float16"
+POSE_VARIANT = "lite"
+POSE_PRECISION = "float16"
+
 
 @dataclass(frozen=True)
 class ExtractorConfig:
@@ -63,6 +72,25 @@ class ExtractorConfig:
     min_presence_confidence: float = 0.5
     min_tracking_confidence: float = 0.5
     input_is_mirrored: bool = False
+    # Beyan edilen model türleri; .npz meta verisine yazılır.
+    hand_variant: str = HAND_VARIANT
+    pose_variant: str = POSE_VARIANT
+    pose_precision: str = POSE_PRECISION
+
+
+def model_variant_string(config: ExtractorConfig) -> str:
+    """Çıkarımda kullanılan model türlerini tek satırlık metne çevirir."""
+    try:
+        from importlib.metadata import version
+
+        mp_version = version("mediapipe")
+    except Exception:
+        mp_version = "unknown"
+    return (
+        f"mediapipe={mp_version};"
+        f"hand_landmarker={config.hand_variant};"
+        f"pose_landmarker={config.pose_variant}-{config.pose_precision}"
+    )
 
 
 def _landmarks_to_xyz(landmarks: Sequence[Any]) -> list[list[float]]:
@@ -143,6 +171,21 @@ class MediaPipeExtractor:
                 raise FileNotFoundError(f"model file not found: {path}")
         self.config = config
         self._entered = False
+
+    @property
+    def model_variant(self) -> str:
+        return model_variant_string(self.config)
+
+    def model_fingerprint(self) -> dict[str, str]:
+        """Model dosyalarının SHA-256 özetleri (tekrarlanabilirlik için)."""
+        out: dict[str, str] = {}
+        for name, path in (("hand", self.config.hand_model_path), ("pose", self.config.pose_model_path)):
+            digest = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+            out[name] = digest.hexdigest()
+        return out
 
     def __enter__(self) -> "MediaPipeExtractor":
         self._entered = True

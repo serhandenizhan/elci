@@ -338,17 +338,17 @@ def _hand_result(entries):
     )
 
 
-def test_hand_labels_always_swapped_to_anatomical():
-    # Kanonik (aynalanmamış) görüntüde MediaPipe etiketi ters gelir.
+def test_hand_labels_map_directly_to_anatomical():
+    # Kanonik (aynalanmamış) görüntüde MediaPipe Tasks doğrudan anatomik etiket verir.
     result = _hand_result([("Left", 0.9, 0.3), ("Right", 0.8, 0.7)])
     left, right = hand_result_to_points(result)
-    assert left[0][0] == 0.7 and right[0][0] == 0.3
+    assert left[0][0] == 0.3 and right[0][0] == 0.7
 
 
 def test_duplicate_hand_label_keeps_highest_score():
     result = _hand_result([("Left", 0.6, 0.1), ("Left", 0.95, 0.2)])
     left, right = hand_result_to_points(result)
-    assert right[0][0] == 0.2 and left is None
+    assert left[0][0] == 0.2 and right is None
 
 
 def test_hand_with_wrong_point_count_is_skipped():
@@ -360,7 +360,7 @@ def test_hand_with_wrong_point_count_is_skipped():
         ],
     )
     left, right = hand_result_to_points(result)
-    assert right is None and left[0][0] == 0.9
+    assert left is None and right[0][0] == 0.9
 
 
 def test_pose_result_to_points():

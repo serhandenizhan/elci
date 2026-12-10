@@ -26,8 +26,8 @@ export function poseResultToPoints(poseResult) {
 }
 
 // HandLandmarkerResult'ı anatomik (sol, sağ) ellere ayırır.
-// MediaPipe girdiyi aynalanmış (selfie) kabul eder; biz HAM kareyi verdiğimiz
-// için etiketler her zaman yer değiştirir (Python: hand_result_to_points).
+// MediaPipe Tasks (ham, aynalanmamış karede) doğrudan anatomik "Left"/"Right"
+// etiketlerini döndürür; ek ters çevirme yapılmaz (Python: hand_result_to_points).
 // Aynı tarafa birden fazla el düşerse en yüksek skorlu olan tutulur.
 export function handResultToPoints(handResult) {
   const hands = (handResult && handResult.landmarks) || [];
@@ -38,9 +38,8 @@ export function handResultToPoints(handResult) {
     const landmarks = hands[i];
     if (!categories || categories.length === 0 || landmarks.length !== NUM_HAND) continue;
     const top = categories.reduce((a, b) => (b.score > a.score ? b : a));
-    let label = String(top.categoryName).toLowerCase();
+    const label = String(top.categoryName).toLowerCase();
     if (label !== "left" && label !== "right") continue;
-    label = label === "left" ? "right" : "left";
     if (!(label in best) || top.score > best[label].score) {
       best[label] = { score: top.score, points: toXyz(landmarks) };
     }

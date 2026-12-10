@@ -12,6 +12,7 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 - 2026-12-09: Person B's live landmark stream, sign prediction pipeline and prediction UI merged into `main` (PR #2 and PR #5, with Person A's review fixes: segmenter `max_frames`, input validation, reconnect timer, confidence bar clamp). 139/139 pytest and 21/21 Node tests passing.
 - 2026-12-10: Person B reviewed Person A's open PRs #6 (batch extraction), #7 (model skeleton) and #8 (hand label swap removal). Suggested merge order: #8, #6, #7.
 - 2026-12-10: `fix/pin-models-and-socket-status` (Person B): MediaPipe model files pinned to version 1 with SHA-256 checks in the browser; server status now shows "Bağlı değil" after stopping the camera. 139/139 pytest and 26/26 Node tests passing.
+- 2026-12-10: `feat/latency-measurement` (Person B, stacked on `fix/pin-models-and-socket-status`): measurement mode in the web page records fps, MediaPipe time, capture lag, round trip and camera-to-screen latency per sign, then downloads a JSON report. Protocol in `experiments/latency/README.md`. First trial run: about 26.5 fps, natural sign end camera to screen 394 to 543 ms (under the 1.0 s target); 7 of 11 clips hit the 4 s cap. Fixed a segmenter bug found by the run: a long frame gap while recording now ends the clip (`frame_gap`) instead of merging frames across the gap. The summary reports `natural` (hands_down) latency separately. 143/143 pytest and 36/36 Node tests passing.
 - GitHub remote live at `https://github.com/serhandenizhan/elci` with protected `main` branch.
 
 ## Completed
@@ -28,6 +29,7 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 - Implemented recognition layer (`src/api/inference.py`): `SignPredictor` protocol (proposed contract for Person A's model), `Recognizer` with scenario filter (softmax over the scenario's classes only) and per-scenario confidence threshold (below it the result is `repeat`), top-3 candidates. `DummyPredictor` and placeholder hospital/pharmacy lists stand in until AUTSL labels and a trained model exist.
 - WebSocket now sends `segment` (start/discard) and `prediction` messages, accepts `{"type": "set_scenario"}`, and `GET /scenarios` lists scenarios. Measured in the browser: sign end to prediction about 320 ms with the dummy model (300 ms of it is the end-of-sign wait).
 - Implemented prediction UI (`web/index.html`, `web/js/prediction-view.js`, `web/js/main.js`): scenario picker filled from `GET /scenarios` (now also returns each scenario's labels) and sent with `set_scenario` on change and on every reconnect; recording badge and red frame while a sign is being recorded; result card with the recognized sign, calibrated confidence bar and top-3, or "Tekrar eder misiniz?" with the closest guess when below the threshold; last 8 recognized signs; scenario vocabulary; sign end to result latency in the technical panel. Placeholder labels now use proper Turkish spelling.
+- Implemented measurement mode (`web/js/metrics.js`, Teknik bilgiler > Ölçümü başlat): per-frame inference time, capture lag (`requestVideoFrameCallback` `captureTime`), round trip, and per-sign `result_ms` (sign end to result painted) and `total_ms` (camera to screen); summary with p50/p95 and share under the 1.0 s MVP target. Stores timings only, never images or landmarks. Shows the MediaPipe delegate (GPU/CPU) in use.
 - Ported the landmark contract and normalization to JS (`web/js/landmarks.js`); `tests/js/landmarks.test.mjs` matches the Python fixture exactly on all 6 cases.
 
 ## Decisions
@@ -42,8 +44,7 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 ## Next Step
 
 - Person A: address review notes on PRs #6, #7, #8 (update the context file in #8, train/serve clip trimming, CI job with CPU torch) and merge in order #8, #6, #7.
-- Person B: tune segmentation (`end_gap_ms`, `max_wrist_y`) with real signing on a webcam; record real fps and latency numbers under `experiments/`.
+- Person B: tune segmentation with real signing (hands often stay in view, so most clips hit the 4 s cap: try `max_wrist_y` or a motion-based activity rule), then run the full 30-sign latency protocol and commit the results under `experiments/latency/results/`.
 - Shared: replace placeholder scenario lists with 30-50 AUTSL signs per scenario once label files are available.
-- Measure real fps and end-to-end latency on a real webcam (not measurable in a headless preview).
 - Obtain AUTSL CodaLab keys and BosphorusSign22k EULA access; test extractor on real sample videos.
 - Browser normalization parity against `tests/fixtures/landmark_sample.json` is done (`tests/js/`); next is a real-video cross-check once AUTSL samples are available.

@@ -201,6 +201,26 @@ def test_sign_is_segmented_and_predicted() -> None:
     assert pred["server_ms"] >= pred["model_ms"] >= 0
 
 
+def test_frame_gap_ends_clip_and_is_reported() -> None:
+    # Kayıt sırasında uzun kare boşluğu: klip boşluktan önce biter, neden istemciye gider.
+    client = _client()
+    with client.websocket_connect("/ws/landmarks") as ws:
+        t0 = 1_000_000
+        for i in range(15):
+            payload = _payload("full_frame")
+            payload["ts"] = t0 + i * STEP
+            ws.send_text(json.dumps(payload))
+        payload = _payload("full_frame")
+        payload["ts"] = t0 + 14 * STEP + 5400
+        ws.send_text(json.dumps(payload))
+        events = [m for m in _drain(ws) if m["type"] != "ack"]
+    start, pred = events
+    assert start["state"] == "start"
+    assert pred["clip"]["end_reason"] == "frame_gap"
+    assert pred["clip"]["frames"] == 15
+    assert pred["clip"]["ts_end"] == t0 + 14 * STEP
+
+
 def test_ack_reports_recording_state() -> None:
     client = _client()
     with client.websocket_connect("/ws/landmarks") as ws:

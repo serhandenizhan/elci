@@ -70,7 +70,7 @@ def test_start_needs_consecutive_active_frames() -> None:
     res = run(seg, [True, True, False, True, False, True, True])
     assert kinds(res) == []
     assert not seg.recording
-    res = run(seg, [True], t0=2000)
+    res = run(seg, [True], t0=1000 + 7 * 33)
     assert kinds(res) == ["start"]
     assert seg.recording
 

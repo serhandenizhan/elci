@@ -72,7 +72,7 @@ test("pose result is reduced to the 13-point subset in contract order", () => {
   assert.equal(poseResultToPoints({ landmarks: [] }), null);
 });
 
-test("hand labels are swapped to anatomical side", () => {
+test("hand labels map directly to anatomical side", () => {
   const result = {
     landmarks: [fakeHand(0.7), fakeHand(0.3)],
     handedness: [
@@ -81,8 +81,8 @@ test("hand labels are swapped to anatomical side", () => {
     ],
   };
   const { left, right } = handResultToPoints(result);
-  assert.equal(left[0][0], 0.7); // MediaPipe "Right" -> anatomik sol
-  assert.equal(right[0][0], 0.3); // MediaPipe "Left" -> anatomik sağ
+  assert.equal(right[0][0], 0.7); // MediaPipe "Right" -> anatomik sağ
+  assert.equal(left[0][0], 0.3); // MediaPipe "Left" -> anatomik sol
 });
 
 test("duplicate side keeps the higher score; deprecated handednesses is accepted", () => {
@@ -94,8 +94,8 @@ test("duplicate side keeps the higher score; deprecated handednesses is accepted
     ],
   };
   const { left, right } = handResultToPoints(result);
-  assert.equal(left, null);
-  assert.equal(right[0][0], 0.2);
+  assert.equal(right, null);
+  assert.equal(left[0][0], 0.2);
 });
 
 test("buildPayload produces the WebSocket contract", () => {

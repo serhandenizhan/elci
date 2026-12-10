@@ -150,8 +150,37 @@ def test_bad_shapes_raise() -> None:
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{"start_frames": 0}, {"end_gap_ms": 0}, {"min_duration_ms": 500, "max_duration_ms": 400}],
+    [
+        {"start_frames": 0},
+        {"end_gap_ms": 0},
+        {"min_duration_ms": 500, "max_duration_ms": 400},
+        {"start_frames": 3, "max_frames": 2},
+    ],
 )
 def test_invalid_config(kwargs) -> None:
     with pytest.raises(ValueError):
         SegmenterConfig(**kwargs)
+
+
+def test_max_frames_cuts_clip_even_with_dense_timestamps() -> None:
+    # 1 ms arayla gelen kareler max_duration_ms'i aşmasa bile max_frames ile kesilmeli.
+    seg = SignSegmenter(SegmenterConfig(start_frames=2, min_duration_ms=0, max_duration_ms=4000, max_frames=5))
+    events = []
+    for i in range(5):
+        events.extend(seg.push(1000 + i, *frame(True)))
+    assert [e.kind for e in events] == ["start", "end"]
+    assert events[-1].reason == "max_frames"
+    assert events[-1].clip is not None
+    assert events[-1].clip.num_frames == 5
+    assert not seg.recording
+
+
+def test_idle_streak_resets_after_long_time_gap() -> None:
+    # Aralarında end_gap_ms'ten uzun boşluk olan iki aktif kare tek klip başlatmamalı.
+    seg = SignSegmenter(SegmenterConfig(start_frames=2, end_gap_ms=300))
+    assert seg.push(1000, *frame(True)) == []
+    assert seg.push(11000, *frame(True)) == []
+    assert not seg.recording
+    events = seg.push(11033, *frame(True))
+    assert [e.kind for e in events] == ["start"]
+    assert events[0].ts == 11000

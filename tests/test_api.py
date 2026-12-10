@@ -253,6 +253,8 @@ def test_set_scenario_drops_partial_sign() -> None:
     [
         ({"type": "set_scenario", "scenario": "nope"}, "unknown scenario"),
         ({"type": "set_scenario"}, "unknown scenario"),
+        ({"type": "set_scenario", "scenario": []}, "unknown scenario"),
+        ({"type": "set_scenario", "scenario": {}}, "unknown scenario"),
         ({"type": "dance"}, "unknown message type"),
     ],
 )

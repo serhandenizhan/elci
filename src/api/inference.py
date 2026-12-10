@@ -85,8 +85,14 @@ class Recognizer:
             raise TypeError("predictor must define labels and predict_logits()")
         self.predictor = predictor
         self.labels = tuple(predictor.labels)
+        if not self.labels:
+            raise ValueError("predictor labels must not be empty")
         if len(set(self.labels)) != len(self.labels):
             raise ValueError("predictor labels must be unique")
+        if not (np.isfinite(general_threshold) and 0.0 < general_threshold <= 1.0):
+            raise ValueError("general_threshold must be in (0, 1]")
+        if isinstance(top_k, bool) or top_k < 1:
+            raise ValueError("top_k must be >= 1")
         self.top_k = top_k
         index = {label: i for i, label in enumerate(self.labels)}
 
@@ -99,7 +105,7 @@ class Recognizer:
         for sc in scenarios:
             if sc.name in self.scenarios:
                 raise ValueError(f"duplicate scenario: {sc.name}")
-            if not 0.0 < sc.threshold <= 1.0:
+            if not (np.isfinite(sc.threshold) and 0.0 < sc.threshold <= 1.0):
                 raise ValueError(f"scenario '{sc.name}': threshold must be in (0, 1]")
             unknown = [l for l in sc.labels if l not in index]
             if unknown:

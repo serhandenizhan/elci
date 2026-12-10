@@ -153,3 +153,16 @@ def test_dummy_predictor_is_deterministic_and_varied() -> None:
 def test_placeholder_scenarios_are_valid() -> None:
     rec = default_recognizer()
     assert rec.scenario_names() == [GENERAL_SCENARIO] + [s.name for s in PLACEHOLDER_SCENARIOS]
+
+
+def test_recognizer_init_validates_empty_labels_threshold_and_top_k() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        Recognizer(FixedPredictor([], labels=()), [])
+    for bad_thr in (0.0, -0.1, 1.1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="general_threshold"):
+            Recognizer(FixedPredictor([0, 0], labels=("a", "b")), [], general_threshold=bad_thr)
+    for bad_k in (0, -1, True):
+        with pytest.raises(ValueError, match="top_k"):
+            Recognizer(FixedPredictor([0, 0], labels=("a", "b")), [], top_k=bad_k)
+    with pytest.raises(ValueError, match="threshold"):
+        Recognizer(FixedPredictor([0, 0], labels=("a", "b")), [Scenario("s", ("a",), threshold=float("nan"))])

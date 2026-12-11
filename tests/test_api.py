@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from src.api.app import MAX_MESSAGE_BYTES, create_app, process_message
 from src.api.inference import GENERAL_SCENARIO, Recognizer, Scenario
+from src.api.segmenter import SegmenterConfig
 from src.preprocessing.schema import PayloadError
 
 FIXTURE = Path(__file__).parent / "fixtures" / "landmark_sample.json"
@@ -151,7 +152,9 @@ class FixedPredictor:
 
 def _client(predictor=None, scenarios=()) -> TestClient:
     rec = Recognizer(predictor or FixedPredictor(), list(scenarios), general_threshold=0.5)
-    return TestClient(create_app(web_dir=None, recognizer=rec))
+    # Bu testler API akışını sınar; fixture karesi hareketsiz olduğu için
+    # yalnızca görünürlüğe bakan kural kullanılır. Canlı ayar ayrıca test edilir.
+    return TestClient(create_app(web_dir=None, recognizer=rec, segmenter_config=SegmenterConfig()))
 
 
 def _drain(ws) -> list[dict]:
@@ -307,3 +310,29 @@ def test_scenarios_endpoint() -> None:
         {"name": GENERAL_SCENARIO, "num_labels": 3, "labels": ["a", "b", "c"], "threshold": 0.5},
         {"name": "s", "num_labels": 2, "labels": ["b", "c"], "threshold": 0.7},
     ]
+
+
+def _moving_sign(ws, moving=20, still=15, t0=3_000_000, dx=0.015) -> list[dict]:
+    """Sol el her karede dx kadar kayar (~2 omuz genişliği / s), sonra durur."""
+    for i in range(moving + still):
+        payload = _payload("full_frame")
+        payload["ts"] = t0 + i * STEP
+        payload["right_hand"] = None
+        shift = dx * min(i, moving)
+        payload["left_hand"] = [[x + shift, y, z] for x, y, z in payload["left_hand"]]
+        ws.send_text(json.dumps(payload))
+    return [m for m in _drain(ws) if m["type"] != "ack"]
+
+
+def test_live_app_needs_hand_motion_to_segment() -> None:
+    # Canlı varsayılan (LIVE_CONFIG): kadrajda duran el işaret başlatmaz.
+    client = TestClient(create_app(web_dir=None))
+    with client.websocket_connect("/ws/landmarks") as ws:
+        assert _run_sign(ws, active_frames=60, idle_frames=0) == []
+        events = _moving_sign(ws)
+    kinds = [(m["type"], m.get("state")) for m in events]
+    assert kinds == [("segment", "start"), ("prediction", None)]
+    clip = events[1]["clip"]
+    assert clip["end_reason"] == "hands_down"
+    # El kadrajda kalmasına rağmen işaret hareket bitince biter (4 s beklenmez).
+    assert clip["duration_ms"] < 1000

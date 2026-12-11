@@ -9,6 +9,15 @@ Kural (MVP, canlı testlerde ayarlanacak):
   el tespit edilmiştir. max_wrist_y verilirse elin bileği (el noktası 0) bu
   değerden yukarıda olmalıdır (normalize y aşağı doğru artar; birim omuz
   genişliği). Böylece kucakta duran eller işaret sayılmaz.
+  min_hand_speed verilirse el ayrıca hareket ediyor olmalıdır: elin
+  merkezinin son motion_window_ms içindeki ortalama hızı (omuz genişliği /
+  saniye) bu değerin üstünde olmalı. Böylece kadrajda duran eller işareti
+  uzatmaz. Hız, pencerenin en az yarısı kadar geçmiş olmadan hesaplanmaz
+  (kısa aralıkta titreşim büyük hız gibi görünür); el yeni göründüğünde ilk
+  ~100 ms aktif sayılmaz.
+  keep_hand_speed (histerezis): kayıt başladıktan sonra daha düşük bu eşik
+  kullanılır. İşaretler kesik kesiktir (hızlı ve yavaş anlar); tek eşik
+  yavaş anlarda klibi böler. Dinlenen el ~0.1-0.3 hızındadır.
 - IDLE: art arda start_frames aktif kare gelince kayıt başlar; bu kareler
   klibe dahildir.
 - RECORDING: her kare eklenir. Son aktif kareden sonra end_gap_ms boyunca
@@ -24,6 +33,7 @@ Süreler istemcinin ts değerine (ms) göre ölçülür; kare hızından bağım
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -39,6 +49,9 @@ class SegmenterConfig:
     max_duration_ms: int = 4000
     max_frames: int = 240
     max_wrist_y: float | None = None
+    min_hand_speed: float | None = None
+    keep_hand_speed: float | None = None
+    motion_window_ms: int = 200
 
     def __post_init__(self) -> None:
         if self.start_frames < 1:
@@ -49,6 +62,23 @@ class SegmenterConfig:
             raise ValueError("end_gap_ms must be > 0")
         if self.max_frames < self.start_frames:
             raise ValueError("max_frames must be >= start_frames")
+        if self.min_hand_speed is not None and not self.min_hand_speed > 0:
+            raise ValueError("min_hand_speed must be > 0 or None")
+        if self.motion_window_ms <= 0:
+            raise ValueError("motion_window_ms must be > 0")
+        if self.keep_hand_speed is not None:
+            if self.min_hand_speed is None:
+                raise ValueError("keep_hand_speed needs min_hand_speed")
+            if not 0 < self.keep_hand_speed <= self.min_hand_speed:
+                raise ValueError("need 0 < keep_hand_speed <= min_hand_speed")
+
+
+# Canlı sunucunun ayarı. Hareket kuralı + histerezis, kayıtlı oturumlarla
+# seçildi (experiments/segmentation/README.md, 2026-12-11): ellerin kadrajda
+# durduğu oturumda 13/13 hareket, 4 s sınırında kesilen klip yok. Yalnızca
+# görünürlüğe bakan SegmenterConfig() varsayılanı aynı oturumda klipleri
+# 4 s sınırında kesiyordu.
+LIVE_CONFIG = SegmenterConfig(min_hand_speed=1.0, keep_hand_speed=0.5)
 
 
 @dataclass(frozen=True)
@@ -109,6 +139,8 @@ class SignSegmenter:
         self._clip: _Buffer = _Buffer()  # RECORDING iken klip kareleri
         self._last_active_ts = -1
         self._last_ts = -1
+        # El başına (ts, merkez xy) geçmişi; hareket kuralı için.
+        self._tracks: dict[int, deque[tuple[int, np.ndarray]]] = {}
 
     @property
     def recording(self) -> bool:
@@ -120,16 +152,66 @@ class SignSegmenter:
         self._clip.clear()
         self._last_active_ts = -1
 
-    def is_active(self, landmarks: np.ndarray, mask: np.ndarray) -> bool:
-        """Kare işaret yapılıyor gibi mi (geçerli kare + görünür, kalkık el)."""
+    def _raised_hands(self, landmarks: np.ndarray, mask: np.ndarray) -> list[slice]:
         if not mask.any():
             # Normalizasyon geçersiz kareyi tamamen maskeler (omuz yok).
-            return False
+            return []
+        out = []
         for sl in (LEFT_HAND_SLICE, RIGHT_HAND_SLICE):
             if not mask[sl].any():
                 continue
             wrist_y = landmarks[sl.start, 1]
             if self.config.max_wrist_y is None or wrist_y < self.config.max_wrist_y:
+                out.append(sl)
+        return out
+
+    def is_active(self, landmarks: np.ndarray, mask: np.ndarray) -> bool:
+        """Kare işaret yapılıyor gibi mi (geçerli kare + görünür, kalkık el).
+
+        Hareket kuralını içermez; o, zaman geçmişi gerektirdiği için push()
+        içinde uygulanır.
+        """
+        return bool(self._raised_hands(landmarks, mask))
+
+    def hand_speed(self, hand_start: int) -> float | None:
+        """Elin son pencere içindeki ortalama hızı (omuz genişliği / s).
+
+        Geçmiş pencerenin yarısından kısaysa None (henüz bilinmiyor).
+        """
+        track = self._tracks.get(hand_start)
+        if not track:
+            return None
+        (t0, c0), (t1, c1) = track[0], track[-1]
+        if t1 - t0 < self.config.motion_window_ms / 2:
+            return None
+        return float(np.linalg.norm(c1 - c0) / (t1 - t0) * 1000.0)
+
+    def _update_tracks(self, ts: int, landmarks: np.ndarray, mask: np.ndarray) -> None:
+        window = self.config.motion_window_ms
+        for sl in (LEFT_HAND_SLICE, RIGHT_HAND_SLICE):
+            visible = mask[sl]
+            if not mask.any() or not visible.any():
+                self._tracks.pop(sl.start, None)
+                continue
+            center = landmarks[sl][visible, :2].mean(axis=0)
+            track = self._tracks.setdefault(sl.start, deque())
+            track.append((ts, center))
+            # Pencereden eski kayıtlar atılır; uzun boşlukta geçmiş tamamen düşer.
+            while track and ts - track[0][0] > window:
+                track.popleft()
+
+    def _frame_active(self, ts: int, landmarks: np.ndarray, mask: np.ndarray) -> bool:
+        raised = self._raised_hands(landmarks, mask)
+        min_speed = self.config.min_hand_speed
+        if min_speed is None:
+            return bool(raised)
+        self._update_tracks(ts, landmarks, mask)
+        # Kayıt sürerken düşük eşik: işaretin yavaş anları klibi bölmez.
+        if self._recording and self.config.keep_hand_speed is not None:
+            min_speed = self.config.keep_hand_speed
+        for sl in raised:
+            speed = self.hand_speed(sl.start)
+            if speed is not None and speed >= min_speed:
                 return True
         return False
 
@@ -144,7 +226,7 @@ class SignSegmenter:
             return []
         self._last_ts = ts
 
-        active = self.is_active(landmarks, mask)
+        active = self._frame_active(ts, landmarks, mask)
         cfg = self.config
         events: list[SegmentEvent] = []
 

@@ -35,6 +35,7 @@ saatinden hesaplar. Hatalı bir mesaj bağlantıyı kapatmaz.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from pathlib import Path
 from typing import Any
@@ -45,7 +46,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from src.api.inference import GENERAL_SCENARIO, Recognizer, default_recognizer
-from src.api.segmenter import SegmentEvent, SegmenterConfig, SignSegmenter
+from src.api.segmenter import LIVE_CONFIG, SegmentEvent, SegmenterConfig, SignSegmenter
+from src.api.session_recorder import SessionRecorder, record_dir_from_env
 from src.preprocessing.normalize import normalize_landmarks
 from src.preprocessing.schema import (
     LEFT_HAND_SLICE,
@@ -59,6 +61,8 @@ from src.preprocessing.schema import (
 MAX_MESSAGE_BYTES = 64 * 1024
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
+
+logger = logging.getLogger(__name__)
 
 
 def parse_message(raw: str) -> Any:
@@ -111,11 +115,18 @@ def create_app(
     web_dir: Path | None = WEB_DIR,
     recognizer: Recognizer | None = None,
     segmenter_config: SegmenterConfig | None = None,
+    record_dir: Path | None = None,
 ) -> FastAPI:
-    """Uygulamayı kurar. web_dir None ise statik sayfa sunulmaz (testler için)."""
+    """Uygulamayı kurar. web_dir None ise statik sayfa sunulmaz (testler için).
+
+    record_dir verilirse her bağlantının normalize kareleri oraya .npz olarak
+    yazılır (yalnızca yerel geliştirme; bkz. src/api/session_recorder.py).
+    """
     app = FastAPI(title="Elci API", version="0.2.0")
     recognizer = recognizer or default_recognizer()
-    segmenter_config = segmenter_config or SegmenterConfig()
+    segmenter_config = segmenter_config or LIVE_CONFIG
+    if record_dir is not None:
+        logger.warning("Session recording is ON: normalized landmarks are saved to %s", record_dir)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -140,6 +151,7 @@ def create_app(
     async def landmarks_stream(websocket: WebSocket) -> None:
         await websocket.accept()
         segmenter = SignSegmenter(segmenter_config)
+        recorder = SessionRecorder(record_dir) if record_dir is not None else None
         scenario = GENERAL_SCENARIO
         frame_no = 0
 
@@ -221,6 +233,8 @@ def create_app(
                     await send_error(str(exc))
                     continue
 
+                if recorder is not None:
+                    recorder.add(ack["ts"], norm, norm_mask)
                 events = segmenter.push(ack["ts"], norm, norm_mask)
                 ack["segment"] = "recording" if segmenter.recording else "idle"
                 await websocket.send_json({"type": "ack", "frame": frame_no, **ack})
@@ -228,6 +242,11 @@ def create_app(
                     await handle_event(event, received_at)
         except WebSocketDisconnect:
             return
+        finally:
+            if recorder is not None:
+                path = await run_in_threadpool(recorder.save)
+                if path is not None:
+                    logger.warning("Saved session with %d frames to %s", len(recorder), path)
 
     # Statik sayfa en son bağlanır; böylece /health ve /ws yollarını gölgelemez.
     if web_dir is not None and web_dir.is_dir():
@@ -236,4 +255,4 @@ def create_app(
     return app
 
 
-app = create_app()
+app = create_app(record_dir=record_dir_from_env())

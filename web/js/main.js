@@ -8,6 +8,7 @@ import {
 } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs";
 
 import { buildPayload } from "./landmarks.js";
+import { MODELS, fetchVerifiedModel } from "./models.js";
 import {
   addToHistory,
   describeDiscard,
@@ -23,12 +24,8 @@ import {
 
 // Sürüm Python tarafındaki mediapipe==1.3.0 ile aynı tutulur (requirements.txt).
 const WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm";
-// Model dosyaları (.task) repoya girmez; Google'ın sunduğu adresten yüklenir.
-// Çevrimdışı çıkarımda aynı model türleri kullanılmalıdır.
-const HAND_MODEL =
-  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task";
-const POSE_MODEL =
-  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task";
+// Model dosyaları (.task) repoya girmez; sabit sürümleri ve SHA-256 değerleri
+// web/js/models.js içindedir. Çevrimdışı çıkarım aynı dosyaları kullanır.
 
 // Python ExtractorConfig varsayılanlarıyla aynı eşikler.
 const MIN_CONFIDENCE = 0.5;
@@ -149,11 +146,18 @@ function handlePrediction(msg) {
 
 // Önce GPU denenir; desteklenmezse CPU'ya düşülür.
 async function createLandmarkers() {
-  const fileset = await FilesetResolver.forVisionTasks(WASM_BASE);
+  // Modeller bir kez indirilir ve SHA-256 ile doğrulanır; beklenen dosya
+  // değilse başlatma durur (sessizce farklı modelle çalışılmaz).
+  const [fileset, handModel, poseModel] = await Promise.all([
+    FilesetResolver.forVisionTasks(WASM_BASE),
+    fetchVerifiedModel(MODELS.hand),
+    fetchVerifiedModel(MODELS.pose),
+  ]);
   const make = (delegate) =>
     Promise.all([
       HandLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: HAND_MODEL, delegate },
+        // GPU başarısız olup CPU ile yeniden denenirse diye her seferinde kopya verilir.
+        baseOptions: { modelAssetBuffer: handModel.slice(), delegate },
         runningMode: "VIDEO",
         numHands: 2,
         minHandDetectionConfidence: MIN_CONFIDENCE,
@@ -161,7 +165,7 @@ async function createLandmarkers() {
         minTrackingConfidence: MIN_CONFIDENCE,
       }),
       PoseLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: POSE_MODEL, delegate },
+        baseOptions: { modelAssetBuffer: poseModel.slice(), delegate },
         runningMode: "VIDEO",
         numPoses: 1,
         minPoseDetectionConfidence: MIN_CONFIDENCE,
@@ -200,7 +204,11 @@ function connectSocket() {
       }, 1000);
     }
   };
-  ws.onerror = () => showError("Sunucuya bağlanılamadı. Backend çalışıyor mu?");
+  ws.onerror = () => {
+    // Kapatılmış eski soketin hatası yeni oturumda gösterilmez.
+    if (state.ws !== ws) return;
+    showError("Sunucuya bağlanılamadı. Backend çalışıyor mu?");
+  };
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
     if (msg.type === "prediction") return handlePrediction(msg);
@@ -342,6 +350,8 @@ function stop() {
   const ws = state.ws;
   state.ws = null;
   if (ws) ws.close();
+  // onclose artık eski soketi yok saydığı için durum burada güncellenir.
+  ui.socket.textContent = "Bağlı değil";
   if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
   state.stream = null;
   ui.video.srcObject = null;

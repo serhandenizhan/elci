@@ -10,11 +10,10 @@ Kanonik yön: AYNALANMAMIŞ görünüm (left_shoulder.x > right_shoulder.x).
 - input_is_mirrored=True: kare çıkarımdan önce cv2.flip(rgb, 1) ile yatay
   çevrilir; böylece x ekseni kanonik yöne gelir.
 
-El etiketi: MediaPipe HandLandmarker, girdinin aynalanmış (selfie) görüntü
-olduğunu varsayarak "Left"/"Right" verir. Kanonik (aynalanmamış) görüntüde
-etiketler anatomik olarak ters olur; bu yüzden etiketler her zaman yer
-değiştirir ve sonuç işaretçinin anatomik sol/sağ elidir. Tarayıcı tarafı
-da ham kareyi verip aynı değişimi uygulamalıdır.
+El etiketi: MediaPipe Tasks HandLandmarker, kanonik (aynalanmamış) karede
+işaretçinin anatomik "Left"/"Right" el etiketlerini doğrudan verir; ek ters
+çevirme uygulanmaz. Tarayıcı tarafı da ham kareyi verip etiketleri olduğu
+gibi kullanır.
 
 En-boy oranı: her karenin yüküne video yüksekliği / genişliği (H / W)
 "aspect_ratio" olarak yazılır; normalizasyon x, y ve z'yi aynı birime getirir.
@@ -86,8 +85,8 @@ def hand_result_to_points(
 ) -> tuple[list[list[float]] | None, list[list[float]] | None]:
     """HandLandmarkerResult'ı anatomik (sol, sağ) el noktalarına ayırır.
 
-    Girdi kanonik (aynalanmamış) görüntü olduğundan MediaPipe etiketleri
-    her zaman yer değiştirir. Aynı tarafa birden fazla el düşerse en yüksek
+    Kanonik (aynalanmamış) görüntüde MediaPipe Tasks etiketleri doğrudan
+    anatomik sol/sağ eli verir. Aynı tarafa birden fazla el düşerse en yüksek
     skorlu olan tutulur. 21 noktası olmayan el atlanır.
     """
     hands = getattr(hand_result, "hand_landmarks", None) or []
@@ -100,7 +99,6 @@ def hand_result_to_points(
         label = str(top.category_name).lower()
         if label not in ("left", "right"):
             continue
-        label = "right" if label == "left" else "left"
         score = float(top.score)
         if label not in best or score > best[label][0]:
             best[label] = (score, _landmarks_to_xyz(landmarks))

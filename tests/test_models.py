@@ -1,6 +1,6 @@
 """src/models testleri: veri seti, mimariler, kalibrasyon, eğitim ve predictor.
 
-torch kurulu değilse (CI yalnızca requirements.txt kurar) bütün dosya atlanır.
+torch kurulu değilse bütün dosya atlanır (CI CPU torch kurar).
 Yerelde: pip install -r requirements-ml.txt
 """
 
@@ -419,7 +419,10 @@ def test_select_device_respects_preference(monkeypatch) -> None:
     monkeypatch.setenv("ELCI_DEVICE", "cpu")
     assert select_device().type == "cpu"
     monkeypatch.delenv("ELCI_DEVICE")
-    expected = "mps" if torch.backends.mps.is_available() else "cpu"
+    if torch.cuda.is_available():
+        expected = "cuda"
+    else:
+        expected = "mps" if torch.backends.mps.is_available() else "cpu"
     assert select_device("auto").type == expected
 
 

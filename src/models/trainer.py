@@ -46,12 +46,16 @@ def set_seed(seed: int) -> None:
 
 
 def select_device(preferred: str | None = None) -> torch.device:
-    """Cihaz seçimi: açık tercih > ELCI_DEVICE > MPS > CPU."""
+    """Cihaz seçimi: açık tercih > ELCI_DEVICE > CUDA > MPS > CPU."""
     choice = preferred or os.environ.get(DEVICE_ENV) or "auto"
     if choice == "auto":
+        if torch.cuda.is_available():
+            return torch.device("cuda")
         if torch.backends.mps.is_available():
             return torch.device("mps")
         return torch.device("cpu")
+    if choice.startswith("cuda") and not torch.cuda.is_available():
+        raise RuntimeError("CUDA requested but not available")
     if choice == "mps" and not torch.backends.mps.is_available():
         raise RuntimeError("MPS requested but not available")
     return torch.device(choice)
@@ -284,6 +288,7 @@ def train(
         "history": [asdict(h) for h in history],
         "environment": {
             "device": str(device),
+            "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
             "torch": torch.__version__,
             "numpy": np.__version__,
             "python": platform.python_version(),

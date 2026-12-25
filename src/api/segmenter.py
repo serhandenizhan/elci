@@ -27,6 +27,12 @@ Kural (MVP, canlı testlerde ayarlanacak):
   kamera takıldı) klip boşluktan önceki karede biter ("frame_gap"); yeni
   kare boşta gelmiş gibi işlenir. Boşluğun içi bilinmediği için birleştirilmez.
 - Süresi min_duration_ms'ten kısa klip gürültü sayılır ve atılır.
+- pre_roll_ms (ön kayıt): hareket kuralı işareti ~200-300 ms geç fark eder ve
+  işaretin başı kesilir. Boşta gelen son kareler tamponda tutulur; kayıt
+  başlayınca ilk aktif kareden önceki pre_roll_ms içindekiler klibin başına
+  eklenir. Bütün sınırlar (min/max süre, max_frames) ilk aktif kareden
+  ölçülür: ön kayıt hangi kliplerin çıkacağını değiştirmez, yalnızca
+  başlarını uzatır. Bir kare iki klibe birden girmez.
 
 Süreler istemcinin ts değerine (ms) göre ölçülür; kare hızından bağımsızdır.
 """
@@ -52,6 +58,7 @@ class SegmenterConfig:
     min_hand_speed: float | None = None
     keep_hand_speed: float | None = None
     motion_window_ms: int = 200
+    pre_roll_ms: int = 0
 
     def __post_init__(self) -> None:
         if self.start_frames < 1:
@@ -66,6 +73,8 @@ class SegmenterConfig:
             raise ValueError("min_hand_speed must be > 0 or None")
         if self.motion_window_ms <= 0:
             raise ValueError("motion_window_ms must be > 0")
+        if self.pre_roll_ms < 0:
+            raise ValueError("pre_roll_ms must be >= 0")
         if self.keep_hand_speed is not None:
             if self.min_hand_speed is None:
                 raise ValueError("keep_hand_speed needs min_hand_speed")
@@ -77,8 +86,9 @@ class SegmenterConfig:
 # seçildi (experiments/segmentation/README.md, 2026-12-11): ellerin kadrajda
 # durduğu oturumda 13/13 hareket, 4 s sınırında kesilen klip yok. Yalnızca
 # görünürlüğe bakan SegmenterConfig() varsayılanı aynı oturumda klipleri
-# 4 s sınırında kesiyordu.
-LIVE_CONFIG = SegmenterConfig(min_hand_speed=1.0, keep_hand_speed=0.5)
+# 4 s sınırında kesiyordu. pre_roll_ms de aynı kayıtlarla seçildi (2026-12-26).
+# Eğitim klipleri de bu ayarla kesilir; değişirse model yeniden eğitilmelidir.
+LIVE_CONFIG = SegmenterConfig(min_hand_speed=1.0, keep_hand_speed=0.5, pre_roll_ms=300)
 
 
 @dataclass(frozen=True)
@@ -128,6 +138,15 @@ class _Buffer:
         self.mask.append(mask)
         self.active.append(active)
 
+    def extend(self, other: _Buffer) -> None:
+        self.ts.extend(other.ts)
+        self.landmarks.extend(other.landmarks)
+        self.mask.extend(other.mask)
+        self.active.extend(other.active)
+
+    def drop_first(self, count: int) -> None:
+        del self.ts[:count], self.landmarks[:count], self.mask[:count], self.active[:count]
+
 
 class SignSegmenter:
     """Bağlantı başına bir örnek tutulur; push() her kare için çağrılır."""
@@ -137,6 +156,8 @@ class SignSegmenter:
         self._recording = False
         self._streak: _Buffer = _Buffer()  # IDLE iken art arda aktif kareler
         self._clip: _Buffer = _Buffer()  # RECORDING iken klip kareleri
+        self._pre_roll: _Buffer = _Buffer()  # IDLE iken seriden önceki son kareler
+        self._lead = 0  # klibin başındaki ön kayıt karesi sayısı
         self._last_active_ts = -1
         self._last_ts = -1
         # El başına (ts, merkez xy) geçmişi; hareket kuralı için.
@@ -150,6 +171,8 @@ class SignSegmenter:
         self._recording = False
         self._streak.clear()
         self._clip.clear()
+        self._pre_roll.clear()
+        self._lead = 0
         self._last_active_ts = -1
 
     def _raised_hands(self, landmarks: np.ndarray, mask: np.ndarray) -> list[slice]:
@@ -254,40 +277,58 @@ class SignSegmenter:
     ) -> list[SegmentEvent]:
         cfg = self.config
         events: list[SegmentEvent] = []
+        # Uzun boşluk sonrası gelen kare eski seriyle ya da ön kayıtla birleştirilmez.
+        previous = self._streak.ts or self._pre_roll.ts
+        if previous and ts - previous[-1] >= cfg.end_gap_ms:
+            self._streak.clear()
+            self._pre_roll.clear()
         if not active:
+            # Yarım kalan seri de gelecek işaretin ön kaydı olabilir.
+            self._pre_roll.extend(self._streak)
             self._streak.clear()
+            self._pre_roll.append(ts, landmarks, mask, False)
+            self._trim_pre_roll(ts)
             return events
-        # Uzun boşluk sonrası gelen aktif kare eski seriyle birleştirilmez.
-        if self._streak.ts and ts - self._streak.ts[-1] >= cfg.end_gap_ms:
-            self._streak.clear()
         self._streak.append(ts, landmarks, mask, True)
+        self._trim_pre_roll(self._streak.ts[0])
         if len(self._streak.ts) < cfg.start_frames:
             return events
         self._recording = True
-        self._clip = self._streak
+        self._lead = len(self._pre_roll.ts)
+        self._clip = self._pre_roll
+        self._clip.extend(self._streak)
         self._streak = _Buffer()
+        self._pre_roll = _Buffer()
         self._last_active_ts = ts
-        events.append(SegmentEvent("start", ts=self._clip.ts[0]))
+        events.append(SegmentEvent("start", ts=self._clip.ts[self._lead]))
         # Başlangıç kareleri tek başına süre sınırını aşamaz; yine de kontrol edilir.
         events.extend(self._check_max(ts))
         return events
 
+    def _trim_pre_roll(self, ts: int) -> None:
+        """ts anından pre_roll_ms'ten daha eski kareleri tampondan atar."""
+        if self.config.pre_roll_ms == 0:
+            self._pre_roll.clear()
+            return
+        oldest = ts - self.config.pre_roll_ms
+        self._pre_roll.drop_first(sum(t < oldest for t in self._pre_roll.ts))
+
     def flush(self) -> list[SegmentEvent]:
         """Bağlantı kapanırken ya da senaryo değişirken yarım klibi bitirir."""
         if not self._recording:
-            self._streak.clear()
+            self.reset()
             return []
         return [self._finish(self._clip.ts[-1], reason="flush")]
 
     def _check_max(self, ts: int) -> list[SegmentEvent]:
-        if ts - self._clip.ts[0] >= self.config.max_duration_ms:
+        if ts - self._clip.ts[self._lead] >= self.config.max_duration_ms:
             return [self._finish(ts, reason="max_duration")]
-        if len(self._clip.ts) >= self.config.max_frames:
+        if len(self._clip.ts) - self._lead >= self.config.max_frames:
             return [self._finish(ts, reason="max_frames")]
         return []
 
     def _finish(self, ts: int, reason: str) -> SegmentEvent:
-        buf = self._clip
+        buf, lead = self._clip, self._lead
         # Sondaki aktif olmayan kareler klibe girmez.
         last = max(i for i, a in enumerate(buf.active) if a)
         clip = Clip(
@@ -296,7 +337,13 @@ class SignSegmenter:
             ts_start=buf.ts[0],
             ts_end=buf.ts[last],
         )
+        active_ms = buf.ts[last] - buf.ts[lead]
+        self._clip = _Buffer()
         self.reset()
-        if clip.duration_ms < self.config.min_duration_ms:
+        # Klibe girmeyen son kareler hemen ardından gelen işaretin başı olabilir.
+        buf.drop_first(last + 1)
+        self._pre_roll = buf
+        self._trim_pre_roll(ts)
+        if active_ms < self.config.min_duration_ms:
             return SegmentEvent("discard", ts=ts, reason="too_short")
         return SegmentEvent("end", ts=ts, clip=clip, reason=reason)

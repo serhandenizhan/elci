@@ -1,0 +1,16 @@
+{
+  "hospital": {
+    "threshold": 0.6,
+    "labels": [
+      "merhaba", "teşekkürler", "evet", "hayır", "yardım", "lütfen",
+      "doktor", "hemşire", "hastane", "ağrı", "baş", "karın", "ateş", "kan", "randevu", "acil"
+    ]
+  },
+  "pharmacy": {
+    "threshold": 0.6,
+    "labels": [
+      "merhaba", "teşekkürler", "evet", "hayır", "yardım", "lütfen",
+      "eczane", "ilaç", "reçete", "alerji", "ağrı", "baş", "ateş", "su", "gün", "sabah", "akşam"
+    ]
+  }
+}

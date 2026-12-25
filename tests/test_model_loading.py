@@ -112,7 +112,7 @@ def test_trained_checkpoint_is_loaded_and_predicts(checkpoint) -> None:
 def test_api_serves_trained_labels(checkpoint) -> None:
     client = TestClient(create_app(web_dir=None, recognizer=default_recognizer(checkpoint)))
     scenarios = client.get("/scenarios").json()["scenarios"]
-    assert [s["name"] for s in scenarios] == [GENERAL_SCENARIO]
+    assert scenarios[0]["name"] == GENERAL_SCENARIO
     assert scenarios[0]["labels"] == list(LABELS)
 
 

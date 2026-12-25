@@ -14,6 +14,14 @@ export function scenarioName(name) {
   return SCENARIO_NAMES[name] || name;
 }
 
+// Sayfa başındaki uyarı. Sunucu açıkça "gerçek model" demedikçe tahminlerin
+// anlamsız olduğu söylenir (index.html'deki varsayılan metin de budur).
+export function modelNotice(placeholderModel) {
+  return placeholderModel === false
+    ? "Geliştirme sürümü: tahminler hatalı olabilir."
+    : "Geliştirme sürümü: tahminler şimdilik geçici bir modelden gelir ve anlamlı değildir.";
+}
+
 export function percent(p) {
   return `%${Math.round(p * 100)}`;
 }

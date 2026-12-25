@@ -13,6 +13,7 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 - 2026-12-10: Person B reviewed Person A's open PRs #6 (batch extraction), #7 (model skeleton) and #8 (hand label swap removal). Suggested merge order: #8, #6, #7.
 - 2026-12-10: `fix/pin-models-and-socket-status` (Person B): MediaPipe model files pinned to version 1 with SHA-256 checks in the browser; server status now shows "Bağlı değil" after stopping the camera. 139/139 pytest and 26/26 Node tests passing.
 - 2026-12-10: `feat/latency-measurement` (Person B, stacked on `fix/pin-models-and-socket-status`): measurement mode in the web page records fps, MediaPipe time, capture lag, round trip and camera-to-screen latency per sign, then downloads a JSON report. Protocol in `experiments/latency/README.md`. First trial run: about 26.5 fps, natural sign end camera to screen 394 to 543 ms (under the 1.0 s target); 7 of 11 clips hit the 4 s cap. Fixed a segmenter bug found by the run: a long frame gap while recording now ends the clip (`frame_gap`) instead of merging frames across the gap. The summary reports `natural` (hands_down) latency separately. 143/143 pytest and 36/36 Node tests passing.
+- 2026-12-26: review fix on `feat/latency-measurement`: the target share shown in the UI (`natural.within_target`) now counts only natural sign ends; forced cuts no longer raise it. 144 pytest and 37 Node tests passing.
 - GitHub remote live at `https://github.com/serhandenizhan/elci` with protected `main` branch.
 
 ## Completed

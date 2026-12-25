@@ -15,9 +15,9 @@ The web page has a measurement mode (Teknik bilgiler > Ölçümü başlat). It r
 | `result_ms` | Last active frame of a sign (`clip.ts_end`) to result on screen. Includes the segmenter's end-of-sign wait (`end_gap_ms`, 300 ms by default) |
 | `total_ms` | `capture_lag_ms` of the sign's last frame + `result_ms`: camera to screen. This is the number compared with the 1.0 s target |
 | `server_ms`, `model_ms` | Server-side handling and model time for the clip |
-| `within_target` | Share of signs with `total_ms` (or `result_ms` when unknown) at most 1000 ms |
+| `within_target` | Share of signs with `total_ms` (or `result_ms` when unknown) at most 1000 ms, over all clips including forced cuts |
 | `end_reasons` | How each clip ended: `hands_down` (natural end), `max_duration` (4 s cap), `max_frames`, `frame_gap` (no frames for longer than `end_gap_ms`), `flush` |
-| `natural` | `result_ms` and `total_ms` for `hands_down` clips only. **This is the latency to report** |
+| `natural` | `result_ms`, `total_ms` and `within_target` for `hands_down` clips only. **This is the latency to report** |
 
 Each value is summarized as `n`, `mean`, `p50`, `p95`, `min`, `max`. Report p50 and p95, not only the mean.
 

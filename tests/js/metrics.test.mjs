@@ -148,7 +148,20 @@ test("summary separates natural sign ends from forced cuts", () => {
   assert.equal(s.natural.signs, 1);
   assert.equal(s.natural.total_ms.p50, 470);
   assert.equal(s.natural.result_ms.p50, 420);
+  assert.equal(s.natural.within_target, 1);
   assert.equal(r.predictions[1].end_reason, "max_duration");
   // Tüm işaretlerin p50'si zorla kesilenler yüzünden daha düşük çıkar.
   assert.ok(s.result_ms.p50 < s.natural.result_ms.p50);
+});
+
+test("forced cuts do not raise the reported target share", () => {
+  const r = new MetricsRecorder();
+  r.start({}, 0, null);
+  r.recordPrediction(10, prediction(100), 1500);
+  const cut = prediction(200);
+  cut.clip = { ...cut.clip, end_reason: "max_duration" };
+  r.recordPrediction(20, cut, 90);
+  const s = r.summary();
+  assert.equal(s.natural.within_target, 0);
+  assert.equal(s.within_target, 0.5);
 });

@@ -459,9 +459,9 @@ function stopMeasurement() {
   const report = r.report();
   downloadJson(report, reportFilename(new Date()));
   const s = report.summary;
-  const target = s.within_target === null ? "-" : `%${Math.round(s.within_target * 100)}`;
   // Gecikme yalnızca eller inince biten işaretlerden verilir (bekleme süresi dahil).
   const nat = s.natural;
+  const target = nat.within_target === null ? "-" : `%${Math.round(nat.within_target * 100)}`;
   const natP50 = nat.total_ms.p50 ?? nat.result_ms.p50;
   const natP95 = nat.total_ms.p95 ?? nat.result_ms.p95;
   const forced = s.signs - nat.signs;

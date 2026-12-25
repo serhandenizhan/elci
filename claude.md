@@ -19,6 +19,7 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 - 2026-12-25: First BosphorusSign22k check. Manifest has 22,542 samples, 744 class ids and 6 signers; health classes are recorded by only 5 signers. Extractor run on 3 sample videos (1920x1080, 30 fps): pose 100% of frames, at least one hand 97.1% to 100%, both hands 81.7% to 93.8%, anatomical left/right correct on the frames inspected. Resting hands stay in frame and are detected, so training clips need trimming.
 - 2026-12-26: review fix on `feat/latency-measurement`: the target share shown in the UI (`natural.within_target`) now counts only natural sign ends; forced cuts no longer raise it. 144 pytest and 37 Node tests passing.
 - 2026-12-26: review fix on `feat/segmentation-tuning`: a failed session save no longer leaves a `.tmp` file, and `OSError` from the save is logged instead of escaping the WebSocket handler. 241 pytest and 37 Node tests passing.
+- 2026-12-26: `claude/project-thread-bdn1p5` (Person A, not merged yet): BosphorusSign22k manifest builder (`src/extraction/bosphorus_manifest.py`) and a pilot Colab extraction notebook (`notebooks/bosphorus_pilot_extraction.ipynb`, logic in `src/extraction/pilot.py`). With the draft lists and variants merged: hospital 44 labels / 1714 samples, pharmacy 36 labels / 1453 samples, 6 signers. User_3 has only 3 hospital and 9 pharmacy samples, so a signer-independent split must not use User_3 alone for validation or test. The notebook has not been run on Colab; locally the pipeline reproduced the earlier landmarks for 2 sample videos from a test archive. 281 pytest passing.
 - GitHub remote live at `https://github.com/serhandenizhan/elci` with protected `main` branch.
 
 ## Completed
@@ -51,8 +52,9 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 
 ## Next Step
 
+- Person A: run `notebooks/bosphorus_pilot_extraction.ipynb` on Colab (first 10 hospital labels, 396 videos) and record time, disk use and hand detection rate. The folder layout inside `videos.tar.gz` is not verified yet.
 - Person A: review the draft hospital and pharmacy class lists (kept outside the repo); decide how sign variants (`_2`, `_3`) map to one output word.
 - Person A: trim resting frames from training clips to match the live segmenter (train/serve parity).
-- Person A: Colab batch extraction from `videos.tar.gz`, then signer-independent BiLSTM and Transformer baselines.
+- Person A: Colab batch extraction of all scenario classes, then signer-independent BiLSTM and Transformer baselines.
 - Shared: add a CPU PyTorch test job to CI; use one shared `.npz` loader with a `contract_version` check.
 - Person B: run the full 30-sign latency protocol with `LIVE_CONFIG` and commit the results under `experiments/latency/results/`; repeat the segmentation check with Person A and real TID signs.

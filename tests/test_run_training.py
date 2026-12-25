@@ -114,6 +114,12 @@ def test_separate_runs_are_compared_only_with_same_data(tmp_path) -> None:
     # Aynı bölme ama farklı kırpma: eski koşu tabloya girmez.
     rows = run(manifest, data, out, archs=("transformer",), trim="live", **kwargs)
     assert [r["arch"] for r in rows] == ["transformer"]
+    # Eğitim ya da artırma ayarı farklıysa da aynı tabloya girmez.
+    for changed in ({"train_options": {**FAST, "epochs": 1}}, {"augment": False}):
+        run(manifest, data, out, archs=("bilstm",), **kwargs)
+        rows = run(manifest, data, out, archs=("transformer",), **{**kwargs, **changed})
+        assert [r["arch"] for r in rows] == ["transformer"]
+    assert "| Val Top-1 |" in (out / "comparison.md").read_text(encoding="utf-8")
     # Farklı bölme aynı klasöre yazılamaz.
     with pytest.raises(ValueError, match="different split"):
         run(manifest, data, out, val_signers=["User_2"], test_signers=["User_4"], **kwargs)
@@ -190,7 +196,8 @@ def moving_clip(pattern: list[tuple[int, bool]]):
 def test_trim_removes_rest_frames_and_handles_split_signs() -> None:
     lm, mk, ts = moving_clip([(20, False), (30, True), (20, False)])
     out, out_mask, n = trim_clip(lm, mk, ts, LIVE_CONFIG)
-    assert n == 1 and 20 <= out.shape[0] <= 40 and out_mask.shape == out.shape[:2]
+    # Üst sınır segmenter ayarına (ör. pre-roll) bağlı kalmasın diye gevşek.
+    assert n == 1 and 20 <= out.shape[0] < lm.shape[0] and out_mask.shape == out.shape[:2]
 
     lm, mk, ts = moving_clip([(15, True), (20, False), (40, True)])
     longest, _, n = trim_clip(lm, mk, ts, LIVE_CONFIG, multi="longest")

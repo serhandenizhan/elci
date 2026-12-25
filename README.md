@@ -44,7 +44,8 @@ python -m src.models.run_training --manifest /path/manifest.csv \
 - The manifest has the columns `video_path,label,signer_id,sample_id`; each sample is read from `<data-dir>/<sample_id>.npz` (output of `src.extraction.batch`).
 - Both models use the same signer-independent split and seed. The split is written to `split.json` and can be reused with `--split-file`, or set by hand with `--val-signers` and `--test-signers`.
 - The automatic split keeps a signer with less than half the median sample count in the training set.
-- Early stopping and temperature calibration use the validation set. The test set is only used for the final Top-1, Top-5 and ECE.
+- Early stopping and temperature calibration use the validation set. The test set is only used for the final Top-1, Top-5 and ECE. Choose the model and the trim setting from the validation Top-1 column, not from the test results.
+- The comparison table only holds runs with the same data, split, segmenter, training and augmentation settings.
 - `--trim live` cuts each clip with the live segmenter rule (`LIVE_CONFIG`). The default is `none`.
 - Results are in `comparison.md` and in one folder per model (`best.pt`, `summary.json`, `run_config.json`, `test_metrics.json`, `predictions.npz`). Keep the output folder outside the repository.
 

@@ -239,7 +239,7 @@ def _write_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def write_comparison(out: Path, fingerprint: str) -> list[dict[str, Any]]:
+def write_comparison(out: Path, fingerprint: str, log: Any = print) -> list[dict[str, Any]]:
     """Aynı veri ve bölmeyle yapılmış koşuları tek tabloda toplar."""
     rows = []
     for arch in ARCHITECTURES:
@@ -248,15 +248,16 @@ def write_comparison(out: Path, fingerprint: str) -> list[dict[str, Any]]:
             continue
         metrics = json.loads(path.read_text(encoding="utf-8"))
         if metrics.get("fingerprint") != fingerprint:
+            log(f"note: {arch} was run with different data or settings; left out of the comparison")
             continue
         rows.append(metrics)
     lines = [
-        "| Model | Top-1 | Top-5 | Macro Top-1 | ECE (raw) | ECE (calibrated) | Parameters | Best epoch | Train seconds |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Model | Val Top-1 | Top-1 | Top-5 | Macro Top-1 | ECE (raw) | ECE (calibrated) | Parameters | Best epoch | Train seconds |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         lines.append(
-            f"| {r['arch']} | {r['top1']:.4f} | {r['top5']:.4f} | {r['macro_top1']:.4f} | "
+            f"| {r['arch']} | {r['val_top1']:.4f} | {r['top1']:.4f} | {r['top5']:.4f} | {r['macro_top1']:.4f} | "
             f"{r['ece_before']:.4f} | {r['ece_after']:.4f} | {r['num_parameters']} | "
             f"{r['best_epoch']} | {r['train_seconds']:.1f} |"
         )
@@ -315,8 +316,21 @@ def run(
     model_options.pop("arch", None)
     model_options["num_classes"] = len(class_names)
 
+    max_frames = model_options.get("max_frames", ModelConfig.max_frames)
+    # Tabloya yalnızca aynı veri ve aynı ayarlarla yapılan koşular girer.
+    # Cihaz sonucu tanımlayan bir ayar sayılmaz.
     fingerprint = _fingerprint(
-        samples, split, {"seed": seed, "trim": data.report["trim"], "trim_multi": data.report["trim_multi"]}
+        samples,
+        split,
+        {
+            "seed": seed,
+            "trim": data.report["trim"],
+            "trim_multi": data.report["trim_multi"],
+            "segmenter_config": data.report["segmenter_config"],
+            "max_frames": max_frames,
+            "train": {k: v for k, v in train_cfg.to_dict().items() if k not in ("device", "num_workers")},
+            "augment": asdict(augment_cfg) if augment_cfg else None,
+        },
     )
     out.mkdir(parents=True, exist_ok=True)
     split_path = out / "split.json"
@@ -333,7 +347,7 @@ def run(
             [labels[i] for i in indices[name]],
             augment=aug,
             seed=seed,
-            max_frames=model_options.get("max_frames", ModelConfig.max_frames),
+            max_frames=max_frames,
         )
 
     log(
@@ -398,13 +412,15 @@ def run(
             "seed": seed,
             "num_parameters": count_parameters(model),
             "best_epoch": result.best_epoch,
+            # Model ve kırpma seçimi test sonucuna bakmadan buradan yapılır.
+            "val_top1": top_k_accuracy(softmax_np(val_logits), val_labels, 1),
             "train_seconds": summary["total_seconds"],
             **evaluate_test(test_logits, test_labels, result.temperature, class_names, train_cfg.ece_bins),
         }
         _write_json(arch_dir / "test_metrics.json", metrics)
         log(f"{arch}: top1={metrics['top1']:.4f} top5={metrics['top5']:.4f} ece={metrics['ece_after']:.4f}")
 
-    return write_comparison(out, fingerprint)
+    return write_comparison(out, fingerprint, log)
 
 
 def _read_config(path: Path | None) -> dict[str, dict[str, Any]]:

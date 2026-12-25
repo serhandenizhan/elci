@@ -3,7 +3,8 @@
 Tarayıcıdan gelen kare başına landmark yükü src/preprocessing ile doğrulanır
 ve normalize edilir. Bağlantı başına bir SignSegmenter kareleri tek
 işaretlik kliplere böler; biten klip Recognizer'a (model + senaryo filtresi
-+ güven eşiği) verilir. Gerçek model gelene kadar DummyPredictor kullanılır.
++ güven eşiği) verilir. ELCI_MODEL_PATH eğitilmiş bir checkpoint gösteriyorsa o
+model, değişken yoksa DummyPredictor kullanılır; dosya yüklenemezse sunucu açılmaz.
 
 Uç noktalar:
     GET  /health          canlılık kontrolü
@@ -45,7 +46,12 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from src.api.inference import GENERAL_SCENARIO, Recognizer, default_recognizer
+from src.api.inference import (
+    GENERAL_SCENARIO,
+    Recognizer,
+    default_recognizer,
+    model_path_from_env,
+)
 from src.api.segmenter import LIVE_CONFIG, SegmentEvent, SegmenterConfig, SignSegmenter
 from src.api.session_recorder import SessionRecorder, record_dir_from_env
 from src.preprocessing.normalize import normalize_landmarks
@@ -260,4 +266,7 @@ def create_app(
     return app
 
 
-app = create_app(record_dir=record_dir_from_env())
+app = create_app(
+    recognizer=default_recognizer(model_path_from_env()),
+    record_dir=record_dir_from_env(),
+)

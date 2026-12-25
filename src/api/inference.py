@@ -26,8 +26,11 @@ doğrulama setinde ayrıca ayarlanmalıdır.
 from __future__ import annotations
 
 import hashlib
+import logging
+import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol, Sequence, runtime_checkable
 
 import numpy as np
@@ -35,6 +38,9 @@ import numpy as np
 GENERAL_SCENARIO = "general"
 DEFAULT_THRESHOLD = 0.6
 DEFAULT_TOP_K = 3
+MODEL_PATH_ENV = "ELCI_MODEL_PATH"
+
+logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -203,6 +209,53 @@ class DummyPredictor:
         return logits
 
 
-def default_recognizer() -> Recognizer:
-    return Recognizer(DummyPredictor(), PLACEHOLDER_SCENARIOS)
+# --- Eğitilmiş model ------------------------------------------------------
 
+
+class ModelLoadError(RuntimeError):
+    """ELCI_MODEL_PATH verilmiş ama model kullanılamıyor."""
+
+
+def model_path_from_env() -> Path | None:
+    value = os.environ.get(MODEL_PATH_ENV, "").strip()
+    return Path(value).expanduser() if value else None
+
+
+def load_trained_predictor(path: Path) -> SignPredictor:
+    """trainer.save_checkpoint çıktısını yükler; her sorunda ModelLoadError.
+
+    Hata yutulmaz ve sahte modele dönülmez: kullanıcı gerçek model sanıp
+    anlamsız tahmin görmemelidir.
+    """
+    if not path.is_file():
+        raise ModelLoadError(f"{MODEL_PATH_ENV}: model file not found: {path}")
+    try:
+        # torch isteğe bağlıdır (requirements-ml.txt); yalnızca model istenince yüklenir.
+        from src.models.predictor import TorchSignPredictor
+    except ImportError as exc:
+        raise ModelLoadError(
+            f"{MODEL_PATH_ENV} is set but PyTorch could not be imported ({exc}); "
+            "run: pip install -r requirements-ml.txt"
+        ) from exc
+    try:
+        return TorchSignPredictor.from_checkpoint(path)
+    except Exception as exc:  # bozuk dosyada torch çok farklı hata türleri verir
+        raise ModelLoadError(
+            f"{MODEL_PATH_ENV}: could not load model from {path}: {type(exc).__name__}: {exc}"
+        ) from exc
+
+
+def default_recognizer(model_path: Path | None = None) -> Recognizer:
+    """model_path verilirse eğitilmiş modeli, verilmezse sahte modeli kullanır."""
+    if model_path is None:
+        logger.warning("%s is not set: using the placeholder model", MODEL_PATH_ENV)
+        return Recognizer(DummyPredictor(), PLACEHOLDER_SCENARIOS)
+    predictor = load_trained_predictor(model_path)
+    try:
+        # Yer tutucu senaryo listeleri gerçek modelin sınıflarıyla uyuşmaz; listeler
+        # dosyadan okunana kadar (config/scenarios.json) yalnızca "general" sunulur.
+        recognizer = Recognizer(predictor, [])
+    except ValueError as exc:
+        raise ModelLoadError(f"{MODEL_PATH_ENV}: unusable model {model_path}: {exc}") from exc
+    logger.warning("Loaded trained model from %s (%d labels)", model_path, len(recognizer.labels))
+    return recognizer

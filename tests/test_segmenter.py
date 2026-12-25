@@ -234,3 +234,128 @@ def test_normal_frame_spacing_does_not_trigger_frame_gap() -> None:
         events.extend(seg.push(ts, *frame(True)))
     assert [e.kind for e in events] == ["start"]
     assert seg.recording
+
+
+# --- Hareket kuralı (min_hand_speed) -------------------------------------------
+
+
+def hand_at(x: float, y: float = 0.5) -> tuple[np.ndarray, np.ndarray]:
+    """Sağ eli (x, y) noktasında olan geçerli kare."""
+    lm, mask = frame(True, wrist_y=y)
+    lm[RIGHT_HAND_SLICE, 0] = x
+    return lm, mask
+
+
+def motion_seg(**kw) -> SignSegmenter:
+    cfg = dict(start_frames=2, end_gap_ms=300, min_hand_speed=0.3, motion_window_ms=200)
+    cfg.update(kw)
+    return SignSegmenter(SegmenterConfig(**cfg))
+
+
+def test_still_visible_hand_never_starts_a_sign() -> None:
+    # Ölçümde görüldü: kadrajda duran eller klibi 4 s sınırına kadar uzatıyordu.
+    seg = motion_seg()
+    events = []
+    for i in range(150):
+        events.extend(seg.push(1000 + i * STEP, *hand_at(0.2)))
+    assert events == []
+    assert not seg.recording
+
+
+def test_moving_hand_starts_and_ends_when_hand_stops_in_view() -> None:
+    seg = motion_seg()
+    ts, events = 1000, []
+    # 1 s hareket: kare başına 0.05 omuz genişliği (~1.5 / s).
+    for i in range(30):
+        ts += STEP
+        events.extend(seg.push(ts, *hand_at(0.05 * i)))
+    last_moving = ts
+    # El kadrajda durur; işaret end_gap sonra bitmeli, 4 s beklemeden.
+    for _ in range(30):
+        ts += STEP
+        events.extend(seg.push(ts, *hand_at(0.05 * 29)))
+    assert [e.kind for e in events] == ["start", "end"]
+    end = events[-1]
+    assert end.reason == "hands_down"
+    assert end.clip.duration_ms < 1100
+    # Hız penceresi geriye baktığı için son aktif kare son hareketten biraz sonradır.
+    assert last_moving <= end.clip.ts_end <= last_moving + 200
+
+
+def test_motion_rule_respects_max_wrist_y() -> None:
+    seg = motion_seg(max_wrist_y=1.0)
+    events = []
+    for i in range(30):
+        events.extend(seg.push(1000 + i * STEP, *hand_at(0.05 * i, y=1.5)))
+    assert events == []
+
+
+def test_hand_speed_needs_half_a_window_of_history() -> None:
+    seg = motion_seg()
+    seg.push(1000, *hand_at(0.0))
+    assert seg.hand_speed(RIGHT_HAND_SLICE.start) is None
+    seg.push(1033, *hand_at(0.5))  # 33 ms: titreşim büyük hız gibi görünür
+    assert seg.hand_speed(RIGHT_HAND_SLICE.start) is None
+    seg.push(1100, *hand_at(0.1))
+    speed = seg.hand_speed(RIGHT_HAND_SLICE.start)
+    assert speed == pytest.approx(0.1 / 0.1)
+    # El kaybolunca geçmiş silinir.
+    seg.push(1133, *frame(False))
+    assert seg.hand_speed(RIGHT_HAND_SLICE.start) is None
+
+
+def test_motion_history_drops_after_long_gap() -> None:
+    seg = motion_seg()
+    for i in range(10):
+        seg.push(1000 + i * STEP, *hand_at(0.05 * i))
+    seg.push(5000, *hand_at(3.0))
+    # Boşluktan önceki konum hız hesabına girmez (yoksa sahte büyük hız).
+    assert seg.hand_speed(RIGHT_HAND_SLICE.start) is None
+
+
+@pytest.mark.parametrize("kwargs", [{"min_hand_speed": 0.0}, {"min_hand_speed": -1.0}, {"motion_window_ms": 0}])
+def test_invalid_motion_config(kwargs) -> None:
+    with pytest.raises(ValueError):
+        SegmenterConfig(**kwargs)
+
+
+def test_keep_hand_speed_bridges_slow_phases_of_a_sign() -> None:
+    # Hızlı başlangıç, yavaş orta kısım, hızlı bitiş: tek eşik böler, histerezis birleştirir.
+    def run_pattern(cfg: SegmenterConfig):
+        seg = SignSegmenter(cfg)
+        ts, x, events = 1000, 0.0, []
+        for step in [0.05] * 12 + [0.015] * 15 + [0.05] * 12 + [0.0] * 30:
+            ts += STEP
+            x += step
+            events.extend(seg.push(ts, *hand_at(x)))
+        return [e for e in events if e.kind == "end"]
+
+    single = run_pattern(SegmenterConfig(start_frames=2, end_gap_ms=300, min_hand_speed=1.0))
+    hyst = run_pattern(SegmenterConfig(start_frames=2, end_gap_ms=300, min_hand_speed=1.0, keep_hand_speed=0.3))
+    assert len(single) == 2  # yavaş kısım (~0.45 / s) klibi böler
+    assert len(hyst) == 1
+    assert hyst[0].reason == "hands_down"
+    assert hyst[0].clip.duration_ms > 1100
+
+
+def test_keep_hand_speed_does_not_start_a_sign() -> None:
+    # Düşük eşik yalnızca kayıt sürerken geçerlidir; yavaş hareket işaret başlatmaz.
+    seg = SignSegmenter(SegmenterConfig(start_frames=2, min_hand_speed=1.0, keep_hand_speed=0.3))
+    events, x = [], 0.0
+    for i in range(60):
+        x += 0.015  # ~0.45 / s
+        events.extend(seg.push(1000 + i * STEP, *hand_at(x)))
+    assert events == []
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"keep_hand_speed": 0.3},
+        {"min_hand_speed": 0.5, "keep_hand_speed": 0.8},
+        {"min_hand_speed": 0.5, "keep_hand_speed": 0.0},
+    ],
+)
+def test_invalid_keep_hand_speed(kwargs) -> None:
+    with pytest.raises(ValueError):
+        SegmenterConfig(**kwargs)

@@ -14,6 +14,9 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 - 2026-12-10: `fix/pin-models-and-socket-status` (Person B): MediaPipe model files pinned to version 1 with SHA-256 checks in the browser; server status now shows "Bağlı değil" after stopping the camera. 139/139 pytest and 26/26 Node tests passing.
 - 2026-12-10: `feat/latency-measurement` (Person B, stacked on `fix/pin-models-and-socket-status`): measurement mode in the web page records fps, MediaPipe time, capture lag, round trip and camera-to-screen latency per sign, then downloads a JSON report. Protocol in `experiments/latency/README.md`. First trial run: about 26.5 fps, natural sign end camera to screen 394 to 543 ms (under the 1.0 s target); 7 of 11 clips hit the 4 s cap. Fixed a segmenter bug found by the run: a long frame gap while recording now ends the clip (`frame_gap`) instead of merging frames across the gap. The summary reports `natural` (hands_down) latency separately. 143/143 pytest and 36/36 Node tests passing.
 - 2026-12-11: `feat/segmentation-tuning` (Person B, stacked on `feat/latency-measurement`): motion-based segmentation with hysteresis (`LIVE_CONFIG`: `min_hand_speed=1.0`, `keep_hand_speed=0.5`) chosen from recorded sessions; opt-in local session recording (`ELCI_RECORD_DIR`) and replay tool (`python -m src.api.segment_replay`). With hands kept in view: 13/13 signs and no clip cut at the 4 s cap (old rule: 20 of 22 cut). 167/167 pytest passing.
+- 2026-12-16: BosphorusSign22k access granted by the authors after the supervisor-signed EULA was submitted.
+- 2026-12-25: PRs #6, #7, #8 and #9 are merged. `main` at `b898319`: 213/213 pytest and 26/26 Node tests passing locally.
+- 2026-12-25: First BosphorusSign22k check. Manifest has 22,542 samples, 744 class ids and 6 signers; health classes are recorded by only 5 signers. Extractor run on 3 sample videos (1920x1080, 30 fps): pose 100% of frames, at least one hand 97.1% to 100%, both hands 81.7% to 93.8%, anatomical left/right correct on the frames inspected. Resting hands stay in frame and are detected, so training clips need trimming.
 - 2026-12-26: review fix on `feat/latency-measurement`: the target share shown in the UI (`natural.within_target`) now counts only natural sign ends; forced cuts no longer raise it. 144 pytest and 37 Node tests passing.
 - 2026-12-26: review fix on `feat/segmentation-tuning`: a failed session save no longer leaves a `.tmp` file, and `OSError` from the save is logged instead of escaping the WebSocket handler. 241 pytest and 37 Node tests passing.
 - GitHub remote live at `https://github.com/serhandenizhan/elci` with protected `main` branch.
@@ -44,11 +47,12 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 - Sprint 1 web page uses plain HTML + ES modules (no build step), served by FastAPI. The long-term frontend framework is still open.
 - Proposed model contract (pending Person A): input normalized `(T, 55, 3)` float32 landmarks and `(T, 55)` bool mask for one sign clip, variable `T`; output `(C,)` calibrated (temperature-scaled) logits in `labels` order. The API applies the scenario filter, softmax and threshold. Confidence thresholds must be tuned per scenario on validation data.
 - Browser models: `hand_landmarker` (float16) and `pose_landmarker_lite` (float16), pinned to version 1 of Google's model bucket (never `/latest/`). URLs and SHA-256 values live in `web/js/models.js`; the browser refuses a file with a different hash. Offline extraction uses the same files (PR #6 records their SHA-256 in `summary.json`): hand `fbc2a300...`, pose lite `59929e1d...`. Changing a model is done on both sides together.
+- 2026-12-25: BosphorusSign22k is the primary dataset; AUTSL is optional because decryption keys could not be obtained.
 
 ## Next Step
 
-- Person A: address review notes on PRs #6, #7, #8 (update the context file in #8, train/serve clip trimming, CI job with CPU torch) and merge in order #8, #6, #7.
+- Person A: review the draft hospital and pharmacy class lists (kept outside the repo); decide how sign variants (`_2`, `_3`) map to one output word.
+- Person A: trim resting frames from training clips to match the live segmenter (train/serve parity).
+- Person A: Colab batch extraction from `videos.tar.gz`, then signer-independent BiLSTM and Transformer baselines.
+- Shared: add a CPU PyTorch test job to CI; use one shared `.npz` loader with a `contract_version` check.
 - Person B: run the full 30-sign latency protocol with `LIVE_CONFIG` and commit the results under `experiments/latency/results/`; repeat the segmentation check with Person A and real TID signs.
-- Shared: replace placeholder scenario lists with 30-50 AUTSL signs per scenario once label files are available.
-- Obtain AUTSL CodaLab keys and BosphorusSign22k EULA access; test extractor on real sample videos.
-- Browser normalization parity against `tests/fixtures/landmark_sample.json` is done (`tests/js/`); next is a real-video cross-check once AUTSL samples are available.

@@ -16,8 +16,8 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 - 2026-12-11: `feat/segmentation-tuning` (Person B, stacked on `feat/latency-measurement`): motion-based segmentation with hysteresis (`LIVE_CONFIG`: `min_hand_speed=1.0`, `keep_hand_speed=0.5`) chosen from recorded sessions; opt-in local session recording (`ELCI_RECORD_DIR`) and replay tool (`python -m src.api.segment_replay`). With hands kept in view: 13/13 signs and no clip cut at the 4 s cap (old rule: 20 of 22 cut). 167/167 pytest passing.
 - 2026-12-26: review fix on `feat/latency-measurement`: the target share shown in the UI (`natural.within_target`) now counts only natural sign ends; forced cuts no longer raise it. 144 pytest and 37 Node tests passing.
 - 2026-12-26: review fix on `feat/segmentation-tuning`: a failed session save no longer leaves a `.tmp` file, and `OSError` from the save is logged instead of escaping the WebSocket handler. 241 pytest and 37 Node tests passing.
-- 2026-12-26: `claude/project-thread-9tb08w` (training command): `python -m src.models.run_training` trains BiLSTM and Transformer on one signer-independent split and writes Top-1, Top-5, ECE and a comparison table; optional `--trim live`; `.npz` `contract_version` check; `select_device` now picks CUDA; CI installs CPU PyTorch so model tests run. 250 pytest and 37 Node tests passing. Verified with synthetic data only; no model has been trained on real signs.
 - GitHub remote live at `https://github.com/serhandenizhan/elci` with protected `main` branch.
+- 2026-12-26: `claude/project-thread-9tb08w` (training): `python -m src.models.run_training` trains BiLSTM and Transformer on one signer-independent split and writes Top-1, Top-5, ECE and a comparison table; optional `--trim live`; `.npz` `contract_version` check; `select_device` now picks CUDA; CI installs CPU PyTorch so model tests run; `notebooks/bosphorus_pilot_training.ipynb` runs both trim settings on a Colab GPU. Verified with synthetic data only; no model has been trained on real signs. Next: after the pilot extraction, run the training notebook.
 
 ## Completed
 
@@ -48,7 +48,6 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 
 ## Next Step
 
-- Person A: after the Colab extraction, run `run_training` with `--trim none` and `--trim live` and compare.
 - Person A: address review notes on PRs #6, #7, #8 (update the context file in #8, train/serve clip trimming, CI job with CPU torch) and merge in order #8, #6, #7.
 - Person B: run the full 30-sign latency protocol with `LIVE_CONFIG` and commit the results under `experiments/latency/results/`; repeat the segmentation check with Person A and real TID signs.
 - Shared: replace placeholder scenario lists with 30-50 AUTSL signs per scenario once label files are available.

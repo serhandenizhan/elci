@@ -50,6 +50,8 @@ python -m src.models.run_training --manifest /path/manifest.csv \
 
 The server can load `best.pt` with `TorchSignPredictor.from_checkpoint`.
 
+`notebooks/bosphorus_pilot_training.ipynb` runs the pilot training on a free Colab GPU.
+
 ## Project Docs
 
 - [ELCI_PROJECT_CONTEXT.md](ELCI_PROJECT_CONTEXT.md): Single source of truth for scope, architecture, data, landmark contract, evaluation thresholds, and team roles.

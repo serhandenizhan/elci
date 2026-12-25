@@ -165,3 +165,30 @@ def test_load_session_rejects_bad_shapes(tmp_path: Path) -> None:
     np.savez_compressed(path, ts=np.zeros(3, dtype=np.int64), landmarks=np.zeros((2, 55, 3)), mask=np.zeros((2, 55), bool))
     with pytest.raises(ValueError):
         load_session(path)
+
+
+def _fail_write(*args: object, **kwargs: object) -> None:
+    raise OSError("disk full")
+
+
+def test_failed_save_leaves_no_temp_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = SessionRecorder(tmp_path)
+    rec.add(1, *hand_frame(0.0))
+    monkeypatch.setattr(np, "savez_compressed", _fail_write)
+    with pytest.raises(OSError):
+        rec.save()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_websocket_close_survives_failed_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    frame = json.loads(FIXTURE.read_text())["frames"][0]["input"]
+    monkeypatch.setattr(np, "savez_compressed", _fail_write)
+    client = TestClient(create_app(web_dir=None, record_dir=tmp_path))
+    with client.websocket_connect("/ws/landmarks") as ws:
+        ws.send_text(json.dumps({**frame, "ts": 1000}))
+        while ws.receive_json()["type"] != "ack":
+            pass
+    assert "Could not save session" in caplog.text
+    assert list(tmp_path.iterdir()) == []

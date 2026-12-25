@@ -244,9 +244,14 @@ def create_app(
             return
         finally:
             if recorder is not None:
-                path = await run_in_threadpool(recorder.save)
-                if path is not None:
-                    logger.warning("Saved session with %d frames to %s", len(recorder), path)
+                try:
+                    path = await run_in_threadpool(recorder.save)
+                except OSError:
+                    # Kayıt yalnızca geliştirme aracıdır; hata bağlantının kapanışını bozmaz.
+                    logger.exception("Could not save session to %s", recorder.out_dir)
+                else:
+                    if path is not None:
+                        logger.warning("Saved session with %d frames to %s", len(recorder), path)
 
     # Statik sayfa en son bağlanır; böylece /health ve /ws yollarını gölgelemez.
     if web_dir is not None and web_dir.is_dir():

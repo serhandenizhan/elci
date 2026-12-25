@@ -68,13 +68,17 @@ class SessionRecorder:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         path = self.out_dir / f"session-{stamp}-{secrets.token_hex(3)}.npz"
         tmp = path.with_name(path.name + ".tmp")
-        with open(tmp, "wb") as fh:
-            np.savez_compressed(
-                fh,
-                ts=np.asarray(self._ts, dtype=np.int64),
-                landmarks=np.stack(self._landmarks).reshape(-1, NUM_LANDMARKS, NUM_COORDS),
-                mask=np.stack(self._mask).reshape(-1, NUM_LANDMARKS),
-                kind=np.asarray("normalized"),
-            )
-        os.replace(tmp, path)
+        try:
+            with open(tmp, "wb") as fh:
+                np.savez_compressed(
+                    fh,
+                    ts=np.asarray(self._ts, dtype=np.int64),
+                    landmarks=np.stack(self._landmarks).reshape(-1, NUM_LANDMARKS, NUM_COORDS),
+                    mask=np.stack(self._mask).reshape(-1, NUM_LANDMARKS),
+                    kind=np.asarray("normalized"),
+                )
+            os.replace(tmp, path)
+        finally:
+            # Yazma yarıda kalırsa geçici dosya diskte bırakılmaz (başarıda zaten yoktur).
+            tmp.unlink(missing_ok=True)
         return path

@@ -22,7 +22,8 @@ Sunucu -> istemci:
     {"type": "segment", "state": "discard", "reason"}          çok kısa, atıldı
     {"type": "prediction", "status": "recognized" | "repeat", "label", "confidence",
      "top_k": [{label, confidence}], "scenario", "model_ms",
-     "clip": {"frames", "duration_ms", "ts_start", "ts_end"}, "server_ms"}
+     "clip": {"frames", "duration_ms", "ts_start", "ts_end", "end_reason"}, "server_ms"}
+        end_reason: "hands_down" | "max_duration" | "max_frames" | "frame_gap" | "flush"
     {"type": "scenario", "scenario", "labels": [...], "threshold"}   set_scenario onayı
     {"type": "error", "frame", "detail"}
 

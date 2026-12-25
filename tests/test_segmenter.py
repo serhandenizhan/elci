@@ -184,3 +184,53 @@ def test_idle_streak_resets_after_long_time_gap() -> None:
     events = seg.push(11033, *frame(True))
     assert [e.kind for e in events] == ["start"]
     assert events[0].ts == 11000
+
+
+def test_long_frame_gap_while_recording_ends_clip_before_gap() -> None:
+    # Ölçümde görüldü: 5.4 s kare gelmedi, sonraki kareler eski klibe eklendi.
+    seg = SignSegmenter(SegmenterConfig(start_frames=2, end_gap_ms=300, min_duration_ms=100))
+    events = []
+    for i in range(10):
+        events.extend(seg.push(1000 + i * STEP, *frame(True)))
+    last_before_gap = 1000 + 9 * STEP
+    assert seg.recording
+    gap_events = seg.push(last_before_gap + 5400, *frame(True))
+    assert [e.kind for e in gap_events] == ["end"]
+    (end,) = gap_events
+    assert end.reason == "frame_gap"
+    assert end.clip.ts_end == last_before_gap
+    assert end.clip.num_frames == 10
+    # Boşluktan sonraki kare yeni bir serinin ilk karesidir.
+    assert not seg.recording
+    started = seg.push(last_before_gap + 5400 + STEP, *frame(True))
+    assert [e.kind for e in started] == ["start"]
+    assert started[0].ts == last_before_gap + 5400
+
+
+def test_frame_gap_with_inactive_frame_ends_clip_and_stays_idle() -> None:
+    seg = SignSegmenter(SegmenterConfig(start_frames=2, end_gap_ms=300, min_duration_ms=100))
+    for i in range(10):
+        seg.push(1000 + i * STEP, *frame(True))
+    events = seg.push(1000 + 9 * STEP + 1000, *frame(False))
+    assert [(e.kind, e.reason) for e in events] == [("end", "frame_gap")]
+    assert not seg.recording
+
+
+def test_short_clip_before_frame_gap_is_discarded() -> None:
+    seg = SignSegmenter(SegmenterConfig(start_frames=2, end_gap_ms=300, min_duration_ms=250))
+    seg.push(1000, *frame(True))
+    seg.push(1033, *frame(True))
+    assert seg.recording
+    events = seg.push(5000, *frame(True))
+    assert [(e.kind, e.reason) for e in events] == [("discard", "too_short")]
+
+
+def test_normal_frame_spacing_does_not_trigger_frame_gap() -> None:
+    # 30 fps'teki takılmalar (ör. 120 ms) klibi bölmemeli.
+    seg = SignSegmenter(SegmenterConfig(start_frames=2, end_gap_ms=300))
+    ts, events = 1000, []
+    for i in range(30):
+        ts += 120 if i % 5 == 0 else STEP
+        events.extend(seg.push(ts, *frame(True)))
+    assert [e.kind for e in events] == ["start"]
+    assert seg.recording

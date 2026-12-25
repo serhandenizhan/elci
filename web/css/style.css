@@ -77,6 +77,10 @@ button {
   border: 0; border-radius: 6px; background: var(--fg); color: #fff;
 }
 button:disabled { opacity: 0.6; cursor: progress; }
+button.secondary { background: #fff; color: var(--fg); border: 1px solid var(--line); font-size: 0.9rem; padding: 8px; }
+button.secondary.active { background: var(--fg); color: #fff; }
+.measure { margin: 12px 0; }
+.measure-info { margin: 6px 0 0; color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 button.link {
   width: auto; padding: 0; background: none; color: var(--muted);
   font-size: 0.85rem; text-decoration: underline;

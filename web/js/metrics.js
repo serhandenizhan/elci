@@ -163,8 +163,12 @@ export class MetricsRecorder {
     const end = this.tEnd ?? (f.length ? this.t0 + f[f.length - 1].t : this.t0);
     const p = this.predictions;
     // Hedef kontrolü kameradan ekrana süreyle yapılır; bilinmiyorsa result ile.
-    const latency = p.map((x) => x.total_ms ?? x.result_ms).filter(finite);
-    const withinTarget = latency.filter((x) => x <= MVP_LATENCY_MS).length;
+    const targetShare = (items) => {
+      const latency = items.map((x) => x.total_ms ?? x.result_ms).filter(finite);
+      if (!latency.length) return null;
+      const within = latency.filter((x) => x <= MVP_LATENCY_MS).length;
+      return round1((within / latency.length) * 100) / 100;
+    };
     const endReasons = {};
     for (const x of p) {
       const key = x.end_reason ?? "unknown";
@@ -190,13 +194,15 @@ export class MetricsRecorder {
         signs: natural.length,
         result_ms: summarize(natural.map((x) => x.result_ms)),
         total_ms: summarize(natural.map((x) => x.total_ms)),
+        // Raporlanan hedef oranı: zorla kesilen klipler oranı yapay yükseltir.
+        within_target: targetShare(natural),
       },
       result_ms: summarize(p.map((x) => x.result_ms)),
       total_ms: summarize(p.map((x) => x.total_ms)),
       server_ms: summarize(p.map((x) => x.server_ms)),
       model_ms: summarize(p.map((x) => x.model_ms)),
       target_ms: MVP_LATENCY_MS,
-      within_target: latency.length ? round1((withinTarget / latency.length) * 100) / 100 : null,
+      within_target: targetShare(p),
     };
   }
 

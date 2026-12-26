@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,6 +18,7 @@ from src.preprocessing.schema import CONTRACT_VERSION
 
 torch = pytest.importorskip("torch")
 
+from src.models.calibration import TemperatureScaler  # noqa: E402
 from src.models.dataset import load_npz_clip  # noqa: E402
 from src.models.predictor import TorchSignPredictor  # noqa: E402
 from src.models.run_training import (  # noqa: E402
@@ -229,3 +231,30 @@ def test_cli_runs_and_reports_errors(tmp_path, capsys) -> None:
     assert main([*args, "--out-dir", str(tmp_path / "ok"), "--trim", "live"]) == 0
     assert main([*args, "--out-dir", str(tmp_path / "bad"), "--val-signers", "User_2"]) == 2
     assert "val-signers" in capsys.readouterr().err
+
+
+def test_temperature_is_not_fitted_without_validation_errors() -> None:
+    logits = np.eye(3, dtype=np.float32)[np.arange(30) % 3] * 4.0
+    labels = np.arange(30) % 3
+    assert TemperatureScaler().fit(logits, labels) == 1.0
+    # Tek bir hata bile T'yi belirlenebilir yapar.
+    labels[0] = 1
+    assert TemperatureScaler().fit(logits, labels) != 1.0
+
+
+def test_notebook_run_folder_depends_on_the_data(tmp_path) -> None:
+    notebook = Path(__file__).parents[1] / "notebooks" / "bosphorus_pilot_training.ipynb"
+    cells = json.loads(notebook.read_text(encoding="utf-8"))["cells"]
+    source = next("".join(c["source"]) for c in cells if "run_root =" in "".join(c["source"]))
+
+    def run_root(per_pair: int) -> Path:
+        root = tmp_path / str(per_pair)
+        data = root / "pilot_hospital"
+        data.mkdir(parents=True)
+        manifest, _ = make_dataset(root, per_pair=per_pair)
+        manifest.rename(data / "manifest.csv")
+        namespace = {"DRIVE_ROOT": str(root), "SCENARIO": "hospital", "SEED": 42}
+        exec(source, namespace)
+        return namespace["run_root"]
+
+    assert run_root(1).name != run_root(2).name

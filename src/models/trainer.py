@@ -266,6 +266,10 @@ def train(
         "val_acc": float((probs_raw.argmax(1) == val_labels).mean()),
         "ece_before": expected_calibration_error(probs_raw, val_labels, train_config.ece_bins),
     }
+    val_errors = int((probs_raw.argmax(1) != val_labels).sum())
+    metrics["val_errors"] = float(val_errors)
+    # Hatasız doğrulama setinde sıcaklık uydurulmaz (bkz. TemperatureScaler.fit).
+    metrics["temperature_fitted"] = float(train_config.calibrate and val_errors > 0)
     temperature = 1.0
     if train_config.calibrate:
         temperature = TemperatureScaler().fit(val_logits, val_labels)

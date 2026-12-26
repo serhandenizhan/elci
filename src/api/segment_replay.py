@@ -134,7 +134,7 @@ def default_grid() -> list[SegmenterConfig]:
     grid = [SegmenterConfig(), LIVE_CONFIG]
     # max_wrist_y ayrıca denenebilir; laptop kamerasında omuzlar kadrajın
     # altında kaldığı için ilk kayıtlarda etkisi olmadı (bkz. README).
-    for speed, keep, gap in itertools.product((0.5, 0.8, 1.0, 1.2), (None, 0.3, 0.4, 0.5), (300, 450)):
+    for speed, keep, gap in itertools.product((0.5, 0.8, 1.0, 1.2), (None, 0.3, 0.4, 0.5), (300, 450, 500)):
         if keep is not None and keep > speed:
             continue
         cfg = SegmenterConfig(min_hand_speed=speed, keep_hand_speed=keep, end_gap_ms=gap)

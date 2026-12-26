@@ -109,7 +109,7 @@ test("report keeps no landmark coordinates", () => {
   r.recordDiscard();
   r.stop(1000, "2026-12-10T10:00:01.000Z");
   const rep = r.report();
-  assert.equal(rep.schema_version, 1);
+  assert.equal(rep.schema_version, 2);
   assert.equal(rep.meta.delegate, "CPU");
   assert.equal(rep.summary.discarded, 1);
   assert.deepEqual(Object.keys(rep.frames[0]).sort(), ["capture_lag_ms", "inference_ms", "sent", "t"]);
@@ -164,4 +164,15 @@ test("forced cuts do not raise the reported target share", () => {
   const s = r.summary();
   assert.equal(s.natural.within_target, 0);
   assert.equal(s.within_target, 0.5);
+});
+
+test("report never contains the sign name", () => {
+  // Rapor herkese açık repoya girer; gerçek sınıf listesi girmemeli.
+  const r = new MetricsRecorder();
+  r.start({}, 0, null);
+  const top = [{ label: "ağrı", confidence: 0.82 }];
+  r.recordPrediction(400, prediction(7000, { top_k: top }), 330);
+  r.stop(500, null);
+  assert.equal(r.report().predictions.length, 1);
+  assert.ok(!JSON.stringify(r.report()).includes("ağrı"));
 });

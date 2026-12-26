@@ -307,6 +307,7 @@ def test_scenarios_endpoint() -> None:
     data = client.get("/scenarios").json()
     assert data["default"] == GENERAL_SCENARIO
     assert data["placeholder_model"] is False
+    assert data["end_gap_ms"] == SegmenterConfig().end_gap_ms
     assert data["scenarios"] == [
         {"name": GENERAL_SCENARIO, "num_labels": 3, "labels": ["a", "b", "c"], "threshold": 0.5},
         {"name": "s", "num_labels": 2, "labels": ["b", "c"], "threshold": 0.7},

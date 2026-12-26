@@ -90,6 +90,7 @@ const state = {
   rttAvg: null,
   scenario: "general",
   scenarios: [],
+  server: { placeholder_model: null, end_gap_ms: null }, // GET /scenarios'tan; ölçüm raporuna yazılır
   history: [],
   recording: false,
   delegate: null,
@@ -139,6 +140,7 @@ async function loadScenarios() {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     state.scenarios = data.scenarios;
+    state.server = { placeholder_model: data.placeholder_model ?? null, end_gap_ms: data.end_gap_ms ?? null };
     ui.modelNotice.textContent = modelNotice(data.placeholder_model);
     renderScenarioOptions(ui.scenario, data.scenarios, state.scenario);
     applyScenario(state.scenario);
@@ -416,6 +418,7 @@ function measurementMeta() {
       pose: { name: MODELS.pose.name, sha256: MODELS.pose.sha256 },
     },
     scenario: state.scenario,
+    ...state.server,
     max_in_flight: MAX_IN_FLIGHT,
   };
 }

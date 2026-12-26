@@ -146,6 +146,8 @@ def create_app(
             "default": GENERAL_SCENARIO,
             # Arayüz "tahminler anlamlı değildir" uyarısını buna göre gösterir.
             "placeholder_model": isinstance(recognizer.predictor, DummyPredictor),
+            # Gecikme raporuna yazılır: işaret sonu beklemesi sonuca dahildir.
+            "end_gap_ms": segmenter_config.end_gap_ms,
             "scenarios": [
                 {
                     "name": sc.name,

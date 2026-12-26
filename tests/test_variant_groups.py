@@ -64,3 +64,26 @@ def test_server_shows_one_word_and_adds_the_variant_probabilities():
         assert result.label == "Elma"
         assert result.confidence == pytest.approx(0.7)
         assert [label for label, _ in result.top_k] == ["Elma", "Kapı"]
+
+
+# --- Eğitim raporu: kelime bazında doğruluk ---------------------------------
+
+def test_word_accuracy_does_not_count_a_variant_mixup_as_an_error():
+    evaluate_test = pytest.importorskip("src.models.run_training").evaluate_test
+    names = ["Elma_9001", "Elma_9002", "Kapı"]
+    # 1: diğer varyanta gider; 2: tek sınıfta Kapı önde ama Elma toplamı büyük; 3: doğru
+    probs = np.array([[0.1, 0.8, 0.1], [0.3, 0.3, 0.4], [0.1, 0.1, 0.8]])
+    result = evaluate_test(np.log(probs), np.array([0, 0, 2]), 1.0, names, ece_bins=10)
+    assert result["top1"] == pytest.approx(1 / 3)
+    assert result["word_top1"] == 1.0
+    assert result["macro_word_top1"] == 1.0
+    assert result["word_top5"] == 1.0
+
+
+def test_word_accuracy_equals_class_accuracy_without_variants():
+    evaluate_test = pytest.importorskip("src.models.run_training").evaluate_test
+    logits = np.random.default_rng(0).normal(size=(40, 7))
+    labels = np.random.default_rng(1).integers(0, 7, size=40)
+    result = evaluate_test(logits, labels, 1.3, [f"k{i}" for i in range(7)], ece_bins=10)
+    for name in ("top1", "top5", "macro_top1"):
+        assert result[f"word_{name}" if name != "macro_top1" else "macro_word_top1"] == pytest.approx(result[name])

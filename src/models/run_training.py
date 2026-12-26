@@ -46,7 +46,8 @@ from src.variants import display_label
 
 from .architectures import ARCHITECTURES, ModelConfig, build_model, count_parameters
 from .calibration import expected_calibration_error, softmax_np
-from .dataset import AugmentConfig, LandmarkClipDataset, collate_fn, load_npz_clip
+from .dataset import LIVE_AUGMENT, AugmentConfig, LandmarkClipDataset, collate_fn, load_npz_clip
+from .distortions import DISTORTIONS, distort_clips
 from .trainer import TrainConfig, collect_logits, load_checkpoint, select_device, train
 from .trimming import MULTI_POLICIES, trim_clip
 
@@ -243,6 +244,53 @@ def evaluate_test(
     }
 
 
+def evaluate_distorted(
+    model: torch.nn.Module,
+    variants: Mapping[str, tuple[LandmarkClipDataset, LandmarkClipDataset, int]],
+    temperature: float,
+    class_names: Sequence[str],
+    batch_size: int,
+    device: torch.device,
+    ece_bins: int,
+) -> dict[str, dict[str, Any]]:
+    """Bozulmuş val ve test klipleriyle aynı modelin metrikleri."""
+    results = {}
+    for name, (val_ds, test_ds, changed) in variants.items():
+        metrics = {"changed_test_clips": changed}
+        for split_name, ds in (("val", val_ds), ("test", test_ds)):
+            loader = DataLoader(ds, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
+            logits, labels = collect_logits(model, loader, device)
+            full = evaluate_test(logits, labels, temperature, class_names, ece_bins)
+            if split_name == "val":
+                metrics.update(val_top1=full["top1"], val_word_top1=full["word_top1"])
+            else:
+                metrics.update({k: full[k] for k in ("top1", "top5", "word_top1", "ece_after")})
+        results[name] = metrics
+    return results
+
+
+def _distorted_table(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Temiz ve bozulmuş kliplerde doğruluk; bozulmalar distortions.py'dedir."""
+    rows = [r for r in rows if "distorted" in r]
+    if not rows:
+        return []
+    lines = [
+        "",
+        "Held-out clips, clean and distorted to look like live camera input (simulated):",
+        "",
+        "| Model | Input | Val Word Top-1 | Word Top-1 | Top-1 | ECE (calibrated) | Changed test clips |",
+        "|" + "---|" * 7,
+    ]
+    for r in rows:
+        inputs = {"clean": {**r, "changed_test_clips": 0}, **r["distorted"]}
+        for name, m in inputs.items():
+            lines.append(
+                f"| {r['arch']} | {name} | {m['val_word_top1']:.4f} | {m['word_top1']:.4f} | "
+                f"{m['top1']:.4f} | {m['ece_after']:.4f} | {m['changed_test_clips']} |"
+            )
+    return lines
+
+
 def _fingerprint(samples: Sequence[Sample], split: Mapping[str, Sequence[str]], extra: Mapping[str, Any]) -> str:
     """Karşılaştırılabilir koşuların aynı veriyi kullandığını gösteren özet."""
     payload = {
@@ -283,6 +331,7 @@ def write_comparison(out: Path, fingerprint: str, log: Any = print) -> list[dict
             + f"{r['ece_before']:.4f} | {r['ece_after']:.4f} | {temperature} | {r['num_parameters']} | "
             f"{r['best_epoch']} | {r['train_seconds']:.1f} |"
         )
+    lines += _distorted_table(rows)
     (out / "comparison.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     _write_json(out / "comparison.json", rows)
     return rows
@@ -379,6 +428,16 @@ def run(
     if len(split["test"]) == 1:
         log("note: the test set has a single signer; treat test numbers as a rough estimate")
 
+    # Bozulmuş klipler bir kez üretilir; iki mimari aynı girdiyi görür.
+    variants = {}
+    for name in DISTORTIONS:
+        parts = {}
+        for part in ("val", "test"):
+            clips, changed = distort_clips([data.clips[i] for i in indices[part]], name, seed)
+            ds = LandmarkClipDataset(clips, [labels[i] for i in indices[part]], max_frames=max_frames)
+            parts[part] = (ds, changed)
+        variants[name] = (parts["val"][0], parts["test"][0], parts["test"][1])
+
     for arch in archs:
         model_cfg = ModelConfig(arch=arch, **model_options)
         arch_dir = out / arch
@@ -443,6 +502,15 @@ def run(
             "temperature_fitted": bool(result.metrics["temperature_fitted"]),
             "train_seconds": summary["total_seconds"],
             **evaluate_test(test_logits, test_labels, result.temperature, class_names, train_cfg.ece_bins),
+            "distorted": evaluate_distorted(
+                model,
+                variants,
+                result.temperature,
+                class_names,
+                train_cfg.batch_size,
+                device,
+                train_cfg.ece_bins,
+            ),
         }
         _write_json(arch_dir / "test_metrics.json", metrics)
         if not metrics["temperature_fitted"]:
@@ -477,6 +545,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--patience", type=int)
     parser.add_argument("--device", help="auto, cpu, cuda or mps")
     parser.add_argument("--no-augment", action="store_true")
+    parser.add_argument(
+        "--live-augment",
+        action="store_true",
+        help="also augment with a missing idle hand, a narrow frame and low frame rates",
+    )
     parser.add_argument("--trim", choices=TRIM_MODES, default="none", help="'live' cuts clips like the live server")
     parser.add_argument("--trim-multi", choices=MULTI_POLICIES, default="longest")
     parser.add_argument("--val-signers", nargs="+")
@@ -488,6 +561,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         config = _read_config(args.config)
+        augment_options = dict(config.get("augment") or {})
+        if args.live_augment:
+            if args.no_augment:
+                raise ValueError("--live-augment cannot be combined with --no-augment")
+            augment_options = {**LIVE_AUGMENT, **augment_options}
         train_options = dict(config.get("train") or {})
         for key in ("epochs", "batch_size", "lr", "patience", "device"):
             value = getattr(args, key)
@@ -501,7 +579,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             seed=args.seed,
             model_options=config.get("model"),
             train_options=train_options,
-            augment_options=config.get("augment"),
+            augment_options=augment_options,
             augment=not args.no_augment,
             trim=args.trim,
             trim_multi=args.trim_multi,

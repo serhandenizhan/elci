@@ -381,6 +381,15 @@ def test_checkpoint_round_trip_gives_identical_logits(arch: str, tmp_path) -> No
     np.testing.assert_allclose(got, expected, rtol=1e-5, atol=1e-6)
 
 
+@pytest.mark.parametrize("arch", ARCHS)
+def test_predictor_runs_with_default_model_size(arch: str) -> None:
+    # Küçük test modelleri hatayı göstermiyordu: macOS arm64 + torch 2.16'da
+    # yalnızca gerçek boyuttaki LSTM "could not create a primitive" veriyordu.
+    predictor = TorchSignPredictor(build_model(ModelConfig(arch=arch, num_classes=44)), range(44))
+    lm, mk = make_clip(np.random.default_rng(0), 40, 0)
+    assert np.isfinite(predictor.predict_logits(lm, mk)).all()
+
+
 def test_predictor_validates_input_and_resamples_long_clips() -> None:
     cfg = small_config("transformer", max_frames=16)
     predictor = TorchSignPredictor(build_model(cfg), LABELS)

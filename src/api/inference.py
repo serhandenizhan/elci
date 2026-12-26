@@ -37,6 +37,8 @@ from typing import Protocol, Sequence, runtime_checkable
 
 import numpy as np
 
+from src.variants import display_label
+
 GENERAL_SCENARIO = "general"
 DEFAULT_THRESHOLD = 0.6
 DEFAULT_TOP_K = 3
@@ -104,27 +106,32 @@ class Recognizer:
         if isinstance(top_k, bool) or top_k < 1:
             raise ValueError("top_k must be >= 1")
         self.top_k = top_k
-        index = {label: i for i, label in enumerate(self.labels)}
+        # Aynı kelimenin varyant sınıfları kullanıcıya tek etikettir.
+        members: dict[str, list[int]] = {}
+        for i, label in enumerate(self.labels):
+            members.setdefault(display_label(label), []).append(i)
 
         self.scenarios: dict[str, Scenario] = {
-            GENERAL_SCENARIO: Scenario(GENERAL_SCENARIO, self.labels, general_threshold)
+            GENERAL_SCENARIO: Scenario(GENERAL_SCENARIO, tuple(members), general_threshold)
         }
-        self._class_ids: dict[str, np.ndarray] = {
-            GENERAL_SCENARIO: np.arange(len(self.labels))
+        self._groups: dict[str, list[tuple[str, list[int]]]] = {
+            GENERAL_SCENARIO: list(members.items())
         }
         for sc in scenarios:
             if sc.name in self.scenarios:
                 raise ValueError(f"duplicate scenario: {sc.name}")
             if not (np.isfinite(sc.threshold) and 0.0 < sc.threshold <= 1.0):
                 raise ValueError(f"scenario '{sc.name}': threshold must be in (0, 1]")
-            unknown = [l for l in sc.labels if l not in index]
+            unknown = [l for l in sc.labels if l not in members]
             if unknown:
                 # Senaryo listesi modelin sınıflarıyla uyuşmazsa sessizce geçilmez.
                 raise ValueError(f"scenario '{sc.name}' has labels unknown to the model: {unknown}")
             if not sc.labels:
                 raise ValueError(f"scenario '{sc.name}' is empty")
             self.scenarios[sc.name] = sc
-            self._class_ids[sc.name] = np.array(sorted({index[l] for l in sc.labels}))
+            self._groups[sc.name] = sorted(
+                ((l, members[l]) for l in set(sc.labels)), key=lambda g: g[1][0]
+            )
 
     def scenario_names(self) -> list[str]:
         return list(self.scenarios)
@@ -140,13 +147,15 @@ class Recognizer:
         if not np.all(np.isfinite(logits)):
             raise ValueError("model returned non-finite logits")
 
-        ids = self._class_ids[scenario]
-        sub = logits[ids]
+        groups = self._groups[scenario]
+        sub = logits[[i for _, ids in groups for i in ids]]
         # Sayısal kararlılık için en büyük logit çıkarılır.
         exp = np.exp(sub - sub.max())
         probs = exp / exp.sum()
+        ends = np.cumsum([len(ids) for _, ids in groups])
+        probs = np.add.reduceat(probs, np.r_[0, ends[:-1]])
         order = np.argsort(-probs, kind="stable")
-        top = [(self.labels[ids[i]], float(probs[i])) for i in order[: self.top_k]]
+        top = [(groups[i][0], float(probs[i])) for i in order[: self.top_k]]
         best_label, best_p = top[0]
 
         threshold = self.scenarios[scenario].threshold
@@ -234,6 +243,7 @@ def scenarios_for_model(
     Listedeki "hastane", modelin "Hastane" etiketiyle eşleşir; sonuçta her zaman
     modelin yazımı kullanılır. Birebir aynı etiket varsa o tercih edilir.
     """
+    model_labels = list(dict.fromkeys(display_label(l) for l in model_labels))
     known = set(model_labels)
     by_key: dict[str, str] = {}
     for label in model_labels:

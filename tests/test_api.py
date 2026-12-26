@@ -313,7 +313,7 @@ def test_scenarios_endpoint() -> None:
     ]
 
 
-def _moving_sign(ws, moving=20, still=15, t0=3_000_000, dx=0.015) -> list[dict]:
+def _moving_sign(ws, moving=20, still=25, t0=3_000_000, dx=0.015) -> list[dict]:
     """Sol el her karede dx kadar kayar (~2 omuz genişliği / s), sonra durur."""
     for i in range(moving + still):
         payload = _payload("full_frame")

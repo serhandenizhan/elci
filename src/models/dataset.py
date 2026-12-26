@@ -11,7 +11,8 @@ Girdi sözleşmesi src/preprocessing ile aynıdır:
     2. Yoksa HAM "landmarks" + "mask" + "aspect_ratio" ile
        normalize_sequence uygulanır. aspect_ratio yoksa ValueError: ham veri
        sessizce normalize edilmiş gibi kullanılmaz (train-serve skew).
-Etiketler dosyada değil, dışarıdan verilen kayıt listesindedir (manifest).
+Dosyada "contract_version" varsa schema.CONTRACT_VERSION ile aynı olmalıdır.
+Etiketler dosyadan değil, dışarıdan verilen kayıt listesinden (manifest) alınır.
 
 Batch sözleşmesi (collate_fn çıktısı):
     landmarks: (B, T_max, 55, 3) float32
@@ -33,7 +34,7 @@ import torch
 from torch.utils.data import Dataset
 
 from src.preprocessing.normalize import normalize_sequence
-from src.preprocessing.schema import NUM_COORDS, NUM_LANDMARKS
+from src.preprocessing.schema import CONTRACT_VERSION, NUM_COORDS, NUM_LANDMARKS
 
 
 def validate_clip(landmarks: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -75,9 +76,27 @@ def resample_clip(
     return landmarks[idx], mask[idx]
 
 
-def load_npz_clip(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
+def _check_contract_version(path: str | Path, data, required: bool) -> None:
+    """Dosyanın landmark sözleşmesi sürümü kodunkiyle aynı olmalı.
+
+    Sürüm alanı yoksa yalnızca required=True iken hata verilir (tek video
+    çıkarıcısının eski çıktılarında alan bulunmaz).
+    """
+    if "contract_version" not in data.files:
+        if required:
+            raise ValueError(f"{path}: missing 'contract_version'; re-extract with src.extraction.batch")
+        return
+    found = str(data["contract_version"])
+    if found != CONTRACT_VERSION:
+        raise ValueError(
+            f"{path}: contract_version {found!r} does not match the code's {CONTRACT_VERSION!r}; re-extract"
+        )
+
+
+def load_npz_clip(path: str | Path, require_version: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Bir .npz landmark klibini yükler ve normalize edilmiş halde döner."""
     with np.load(Path(path), allow_pickle=False) as data:
+        _check_contract_version(path, data, require_version)
         files = set(data.files)
         if "normalized" in files:
             mask_key = "normalized_mask" if "normalized_mask" in files else "mask"

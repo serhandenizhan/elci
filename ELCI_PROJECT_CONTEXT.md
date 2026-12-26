@@ -132,6 +132,8 @@ Deployment: free tier cloud, Hugging Face Spaces or Render (not decided yet). A 
 - Compare an LSTM and a lightweight Transformer on landmark sequences.
 - Training on GPU: Kaggle Notebooks (main, T4/P100, 12h sessions, weekly quota) and Google Colab free tier (backup). No paid GPU needed because landmark data is small.
 - Confidence calibration: temperature scaling, measured with ECE (Expected Calibration Error), before applying the confidence threshold.
+- Training entry point: `python -m src.models.run_training`. Both architectures share one signer-independent split and seed. A signer with less than half the median sample count stays in the training set.
+- Cutting training clips with the live segmenter rule is optional (`--trim live`, default off). Which setting to use is open until both are measured on real data.
 
 ### Sentence generation
 

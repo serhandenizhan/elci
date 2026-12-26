@@ -41,7 +41,11 @@ class TemperatureScaler(nn.Module):
         max_iter: int = 200,
         lr: float = 0.05,
     ) -> float:
-        """Doğrulama logitleri üzerinde NLL'i LBFGS ile en aza indirir; T'yi döner."""
+        """Doğrulama logitleri üzerinde NLL'i LBFGS ile en aza indirir; T'yi döner.
+
+        Hiç hata yoksa T belirlenemez: NLL, T sıfıra gittikçe azalır ve güven
+        skoru her örnekte 1.0'a yaklaşır. Bu durumda T değiştirilmez.
+        """
         x = torch.as_tensor(np.asarray(logits) if isinstance(logits, np.ndarray) else logits)
         y = torch.as_tensor(np.asarray(labels) if isinstance(labels, np.ndarray) else labels)
         x = x.detach().to(torch.float64).cpu()
@@ -50,6 +54,9 @@ class TemperatureScaler(nn.Module):
             raise ValueError("expected (N, C) logits and (N,) labels with N > 0")
         if not torch.isfinite(x).all():
             raise ValueError("logits must be finite")
+
+        if bool((x.argmax(dim=1) == y).all()):
+            return self.temperature
 
         # Optimizasyon float64 ve CPU'da yapılır; parametre sonra geri yazılır.
         log_t = torch.zeros((), dtype=torch.float64, requires_grad=True)

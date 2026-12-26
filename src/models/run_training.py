@@ -252,13 +252,14 @@ def write_comparison(out: Path, fingerprint: str, log: Any = print) -> list[dict
             continue
         rows.append(metrics)
     lines = [
-        "| Model | Val Top-1 | Top-1 | Top-5 | Macro Top-1 | ECE (raw) | ECE (calibrated) | Parameters | Best epoch | Train seconds |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| Model | Val Top-1 | Top-1 | Top-5 | Macro Top-1 | ECE (raw) | ECE (calibrated) | Temperature | Parameters | Best epoch | Train seconds |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
+        temperature = f"{r['temperature']:.4f}" + ("" if r["temperature_fitted"] else " (not fitted)")
         lines.append(
             f"| {r['arch']} | {r['val_top1']:.4f} | {r['top1']:.4f} | {r['top5']:.4f} | {r['macro_top1']:.4f} | "
-            f"{r['ece_before']:.4f} | {r['ece_after']:.4f} | {r['num_parameters']} | "
+            f"{r['ece_before']:.4f} | {r['ece_after']:.4f} | {temperature} | {r['num_parameters']} | "
             f"{r['best_epoch']} | {r['train_seconds']:.1f} |"
         )
     (out / "comparison.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -414,10 +415,14 @@ def run(
             "best_epoch": result.best_epoch,
             # Model ve kırpma seçimi test sonucuna bakmadan buradan yapılır.
             "val_top1": top_k_accuracy(softmax_np(val_logits), val_labels, 1),
+            "val_errors": int(result.metrics["val_errors"]),
+            "temperature_fitted": bool(result.metrics["temperature_fitted"]),
             "train_seconds": summary["total_seconds"],
             **evaluate_test(test_logits, test_labels, result.temperature, class_names, train_cfg.ece_bins),
         }
         _write_json(arch_dir / "test_metrics.json", metrics)
+        if not metrics["temperature_fitted"]:
+            log(f"warning: {arch}: confidence is NOT calibrated (no validation errors or calibration off)")
         log(f"{arch}: top1={metrics['top1']:.4f} top5={metrics['top5']:.4f} ece={metrics['ece_after']:.4f}")
 
     return write_comparison(out, fingerprint, log)

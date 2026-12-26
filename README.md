@@ -66,6 +66,7 @@ python -m src.models.run_training --manifest /path/manifest.csv \
 - Both models use the same signer-independent split and seed. The split is written to `split.json` and can be reused with `--split-file`, or set by hand with `--val-signers` and `--test-signers`.
 - The automatic split keeps a signer with less than half the median sample count in the training set.
 - Early stopping and temperature calibration use the validation set. The test set is only used for the final Top-1, Top-5 and ECE. Choose the model and the trim setting from the validation Top-1 column, not from the test results.
+- If the validation set has no errors the temperature cannot be fitted: it stays 1.0, the table says `not fitted`, and the confidence score must not be treated as calibrated.
 - The comparison table only holds runs with the same data, split, segmenter, training and augmentation settings.
 - `--trim live` cuts each clip with the live segmenter rule (`LIVE_CONFIG`). The default is `none`.
 - Results are in `comparison.md` and in one folder per model (`best.pt`, `summary.json`, `run_config.json`, `test_metrics.json`, `predictions.npz`). Keep the output folder outside the repository.

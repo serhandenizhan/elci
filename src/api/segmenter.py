@@ -87,8 +87,13 @@ class SegmenterConfig:
 # durduğu oturumda 13/13 hareket, 4 s sınırında kesilen klip yok. Yalnızca
 # görünürlüğe bakan SegmenterConfig() varsayılanı aynı oturumda klipleri
 # 4 s sınırında kesiyordu. pre_roll_ms de aynı kayıtlarla seçildi (2026-12-26).
+# Hız eşikleri ve end_gap_ms, BosphorusSign22k hastane klipleriyle güncellendi:
+# eski ayar (1.0 / 0.5 / 300) sabit duruşlarda işareti bölüyordu. Bedeli: sonuç
+# ~0.3 s geç gelir ve ~0.5 s'den kısa arayla yapılan iki işaret birleşebilir.
 # Eğitim klipleri de bu ayarla kesilir; değişirse model yeniden eğitilmelidir.
-LIVE_CONFIG = SegmenterConfig(min_hand_speed=1.0, keep_hand_speed=0.5, pre_roll_ms=300)
+LIVE_CONFIG = SegmenterConfig(
+    min_hand_speed=0.8, keep_hand_speed=0.3, end_gap_ms=500, pre_roll_ms=300
+)
 
 
 @dataclass(frozen=True)

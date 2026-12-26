@@ -476,3 +476,15 @@ def test_pre_roll_only_extends_clip_starts(seed: int, motion: bool) -> None:
 def test_negative_pre_roll_is_rejected() -> None:
     with pytest.raises(ValueError, match="pre_roll_ms"):
         SegmenterConfig(pre_roll_ms=-1)
+
+
+def test_live_config_keeps_a_sign_with_a_static_hold_in_one_clip() -> None:
+    # Gerçek TİD videolarında görüldü: işaretin ortasında ~0.5 s sabit duruş.
+    seg = SignSegmenter(LIVE_CONFIG)
+    ts, x, events = 1000, 0.0, []
+    for step in [0.06] * 12 + [0.0] * 16 + [0.06] * 12 + [0.0] * 30:
+        ts += STEP
+        x += step
+        events.extend(seg.push(ts, *hand_at(x)))
+    assert [e.kind for e in events] == ["start", "end"]
+    assert events[-1].clip.duration_ms > 1100

@@ -201,7 +201,7 @@ def test_trim_removes_rest_frames_and_handles_split_signs() -> None:
     # Üst sınır segmenter ayarına (ör. pre-roll) bağlı kalmasın diye gevşek.
     assert n == 1 and 20 <= out.shape[0] < lm.shape[0] and out_mask.shape == out.shape[:2]
 
-    lm, mk, ts = moving_clip([(15, True), (20, False), (40, True)])
+    lm, mk, ts = moving_clip([(15, True), (30, False), (40, True)])
     longest, _, n = trim_clip(lm, mk, ts, LIVE_CONFIG, multi="longest")
     span, _, _ = trim_clip(lm, mk, ts, LIVE_CONFIG, multi="span")
     assert n == 2 and longest.shape[0] < span.shape[0] <= lm.shape[0]

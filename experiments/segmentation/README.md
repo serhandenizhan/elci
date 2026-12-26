@@ -80,3 +80,23 @@ How much of the start is still missing, on the two clean sessions D and E (24 ci
 - 150 ms (the starting value in the sprint plan) recovers about half of the lost start, 300 ms most of it, so `LIVE_CONFIG` uses 300.
 - These are circles by one signer, not real TID signs, and the effect on accuracy is not measured. Check it again with the trained model.
 - Training clips cut with `LIVE_CONFIG` get the same pre-roll. A model must be trained and served with the same value, so changing it means cutting the training clips again.
+
+## Real TID signs (2026-12-26)
+
+Landmarks of all 1714 hospital clips from BosphorusSign22k (30 fps studio video, one sign per clip, resting hands visible before and after). Settings were ranked on User_2, User_4 and User_6 (1062 clips) and checked on User_5, User_7 and User_3 (652 clips). The movement interval of a clip is the span where a wrist is more than 0.15 shoulder widths from where it rested at the start. "Whole" means exactly one clip that covers at least 90% of that interval. Each clip was followed by about 1.5 s of repeated last frame so the end gap could elapse. All rows use `pre_roll_ms=300`.
+
+Held-out signers (652 clips):
+
+| `min_hand_speed` / `keep_hand_speed` / `end_gap_ms` | Whole | Split | No clip | Result after movement ends, median ms |
+|---|---|---|---|---|
+| 1.0 / 0.5 / 300 (previous) | 51% | 128 | 34 | 566 |
+| 0.8 / 0.3 / 300 | 69% | 112 | 4 | 665 |
+| **0.8 / 0.3 / 500 (`LIVE_CONFIG`)** | **86%** | **44** | **2** | **866** |
+
+Costs and limits:
+- Two signs separated by a short pause are merged. Synthetic test (movement of clip A, a frozen hold, movement of clip B; 200 pairs): at a 300 ms hold the previous setting merged 57% and this one 96%; at 500 ms 0% and 86%; at 800 ms both 0%.
+- The result arrives about 0.3 s later.
+- At 15 fps (every second frame) only 69% of clips are whole (previous setting: 37%).
+- Clips outside the movement interval: 2 (previous setting: 0). Studio video has no webcam jitter, so false triggers and resting hands still need a check on webcam recordings with this setting. The 2026-12-11 sessions gave one extra clip with `keep_hand_speed=0.3`.
+- Training clips are cut with `LIVE_CONFIG`, so a model trained with `--trim live` must be cut and trained again.
+

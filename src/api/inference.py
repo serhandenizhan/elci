@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import time
+import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol, Sequence, runtime_checkable
@@ -41,6 +42,7 @@ DEFAULT_THRESHOLD = 0.6
 DEFAULT_TOP_K = 3
 MODEL_PATH_ENV = "ELCI_MODEL_PATH"
 SCENARIOS_PATH = Path(__file__).resolve().parents[2] / "config" / "scenarios.json"
+SCENARIOS_PATH_ENV = "ELCI_SCENARIOS_PATH"
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +168,15 @@ class ScenarioConfigError(ValueError):
     """config/scenarios.json okunamıyor veya biçimi hatalı."""
 
 
+def scenarios_path_from_env() -> Path:
+    """Repo dışındaki senaryo dosyası; değişken yoksa repodaki yer tutucu dosya.
+
+    Gerçek sınıf listeleri public repoya konmaz, bu değişkenle verilir.
+    """
+    value = os.environ.get(SCENARIOS_PATH_ENV, "").strip()
+    return Path(value).expanduser() if value else SCENARIOS_PATH
+
+
 def load_scenarios(path: Path = SCENARIOS_PATH) -> tuple[Scenario, ...]:
     """Senaryoları dosyadan okur.
 
@@ -206,6 +217,12 @@ def _parse_scenario(name: str, entry: object, path: Path) -> Scenario:
     return Scenario(name, tuple(labels), float(threshold))
 
 
+def _label_key(label: str) -> str:
+    """Büyük/küçük harf ayrımını Türkçe kurala göre (I→ı, İ→i) yok sayan anahtar."""
+    text = unicodedata.normalize("NFC", label.strip())
+    return text.replace("I", "ı").replace("İ", "i").casefold()
+
+
 def scenarios_for_model(
     scenarios: Sequence[Scenario], model_labels: Sequence[str]
 ) -> list[Scenario]:
@@ -213,12 +230,19 @@ def scenarios_for_model(
 
     Küçük deneme modelleri listedeki tüm sınıfları içermez. Recognizer'ın kendi
     kontrolü katı kalır; ona yalnızca modelin tanıdığı etiketler gider.
+
+    Listedeki "hastane", modelin "Hastane" etiketiyle eşleşir; sonuçta her zaman
+    modelin yazımı kullanılır. Birebir aynı etiket varsa o tercih edilir.
     """
     known = set(model_labels)
+    by_key: dict[str, str] = {}
+    for label in model_labels:
+        by_key.setdefault(_label_key(label), label)
     kept: list[Scenario] = []
     for sc in scenarios:
-        labels = tuple(l for l in sc.labels if l in known)
-        missing = [l for l in sc.labels if l not in known]
+        matches = [(l, l if l in known else by_key.get(_label_key(l))) for l in sc.labels]
+        labels = tuple(dict.fromkeys(m for _, m in matches if m is not None))
+        missing = [l for l, m in matches if m is None]
         if missing:
             logger.warning(
                 "Scenario '%s': skipping %d of %d labels unknown to the model: %s",
@@ -299,6 +323,7 @@ def default_recognizer(
 ) -> Recognizer:
     """model_path verilirse eğitilmiş modeli, verilmezse sahte modeli kullanır."""
     scenarios = load_scenarios(scenarios_path)
+    logger.warning("Scenario lists read from %s", scenarios_path)
     if model_path is None:
         logger.warning("%s is not set: using the placeholder model", MODEL_PATH_ENV)
         # Sahte modelin sınıfları dosyadaki etiketlerin birleşimidir (sıra korunur).

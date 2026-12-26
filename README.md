@@ -29,13 +29,17 @@ ELCI_MODEL_PATH=/path/to/best.pt uvicorn src.api.app:app --port 8000
 
 If the file is missing or cannot be loaded the server stops with an error; it never falls back to the placeholder model. Keep checkpoints outside the repo.
 
-Scenarios live in `config/scenarios.json`. Labels are the Turkish display names the model was trained on, and `threshold` is the confidence below which the page asks the user to repeat:
+Scenarios live in `config/scenarios.json`, which holds placeholder lists. The real class lists are not committed to this public repo: keep them in a file outside it and set `ELCI_SCENARIOS_PATH` to that file. Labels are the Turkish display names the model was trained on, and `threshold` is the confidence below which the page asks the user to repeat:
 
 ```json
 {"hospital": {"threshold": 0.6, "labels": ["doktor", "hastane"]}, "pharmacy": {"threshold": 0.6, "labels": ["ilaç"]}}
 ```
 
-Restart the server after editing it. Labels the loaded model does not know are skipped with a warning in the log, and a scenario left without labels is hidden.
+```bash
+ELCI_SCENARIOS_PATH=/path/to/scenarios.json uvicorn src.api.app:app --port 8000
+```
+
+Restart the server after editing the file. With a trained model, labels are matched to the model ignoring letter case (Turkish dotted and dotless i included). Labels the loaded model does not know are skipped with a warning in the log, and a scenario left without labels is hidden.
 
 Tests:
 

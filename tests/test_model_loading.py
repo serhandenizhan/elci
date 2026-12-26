@@ -43,7 +43,7 @@ def checkpoint(tmp_path) -> Path:
 
 def import_app(model_path: str | None, code: str = "import src.api.app") -> subprocess.CompletedProcess:
     """uvicorn'un yaptığı gibi src.api.app modülünü temiz bir süreçte içe aktarır."""
-    env = {k: v for k, v in os.environ.items() if k not in (MODEL_PATH_ENV, "ELCI_RECORD_DIR")}
+    env = {k: v for k, v in os.environ.items() if k not in (MODEL_PATH_ENV, "ELCI_RECORD_DIR", "ELCI_SCENARIOS_PATH")}
     if model_path is not None:
         env[MODEL_PATH_ENV] = model_path
     return subprocess.run(

@@ -14,12 +14,14 @@ from src.api.app import create_app
 from src.api.inference import (
     GENERAL_SCENARIO,
     SCENARIOS_PATH,
+    SCENARIOS_PATH_ENV,
     DummyPredictor,
     Scenario,
     ScenarioConfigError,
     default_recognizer,
     load_scenarios,
     scenarios_for_model,
+    scenarios_path_from_env,
 )
 
 CONFIG = {
@@ -126,3 +128,25 @@ def test_empty_scenario_is_removed(tmp_path, use_model, caplog) -> None:
 
 def test_model_without_any_scenario_label_keeps_general() -> None:
     assert scenarios_for_model([Scenario("s", ("a",))], ("x", "y")) == []
+
+
+def test_scenarios_path_from_env(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv(SCENARIOS_PATH_ENV, raising=False)
+    assert scenarios_path_from_env() == SCENARIOS_PATH
+    monkeypatch.setenv(SCENARIOS_PATH_ENV, "  ")
+    assert scenarios_path_from_env() == SCENARIOS_PATH
+    monkeypatch.setenv(SCENARIOS_PATH_ENV, str(tmp_path / "real.json"))
+    assert scenarios_path_from_env() == tmp_path / "real.json"
+
+
+def test_labels_match_the_model_ignoring_turkish_case() -> None:
+    scenario = Scenario("s", ("hastane", "ilaç", "ışık", "Ağrı", "ağrı"))
+    (kept,) = scenarios_for_model([scenario], ("Hastane", "İlaç", "Işık", "Ağrı"))
+    # Modelin yazımı kullanılır ve aynı sınıfa düşen iki satır teke iner.
+    assert kept.labels == ("Hastane", "İlaç", "Işık", "Ağrı")
+
+
+def test_dotted_and_dotless_i_stay_different_and_exact_match_wins() -> None:
+    assert scenarios_for_model([Scenario("s", ("sinir",))], ("Sınır",)) == []
+    (kept,) = scenarios_for_model([Scenario("s", ("hasta",))], ("Hasta", "hasta"))
+    assert kept.labels == ("hasta",)

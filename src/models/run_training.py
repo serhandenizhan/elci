@@ -42,6 +42,7 @@ from src.preprocessing.splits import (
     assert_signer_disjoint,
     split_signers,
 )
+from src.variants import display_label
 
 from .architectures import ARCHITECTURES, ModelConfig, build_model, count_parameters
 from .calibration import expected_calibration_error, softmax_np
@@ -199,6 +200,23 @@ def top_k_accuracy(probs: np.ndarray, labels: np.ndarray, k: int) -> float:
     return float((order == np.asarray(labels)[:, None]).any(axis=1).mean())
 
 
+def word_metrics(probs: np.ndarray, labels: np.ndarray, class_names: Sequence[str]) -> dict[str, float]:
+    """Sunucudaki gibi: aynı kelimenin varyant olasılıkları toplanıp ölçülür.
+
+    Varyant ayrılmamışsa sonuç sınıf bazındaki değerlerle aynıdır.
+    """
+    words = list(dict.fromkeys(display_label(n) for n in class_names))
+    index = np.array([words.index(display_label(n)) for n in class_names])
+    summed = np.stack([probs[:, index == w].sum(axis=1) for w in range(len(words))], axis=1)
+    truth = index[np.asarray(labels)]
+    pred = summed.argmax(axis=1)
+    return {
+        "word_top1": top_k_accuracy(summed, truth, 1),
+        "word_top5": top_k_accuracy(summed, truth, 5),
+        "macro_word_top1": float(np.mean([(pred[truth == w] == w).mean() for w in np.unique(truth)])),
+    }
+
+
 def evaluate_test(
     logits: np.ndarray, labels: np.ndarray, temperature: float, class_names: Sequence[str], ece_bins: int
 ) -> dict[str, Any]:
@@ -221,6 +239,7 @@ def evaluate_test(
         "temperature": float(temperature),
         "per_class_top1": per_class,
         "classes_without_test_samples": [n for n in class_names if n not in per_class],
+        **word_metrics(cal, labels, class_names),
     }
 
 
@@ -252,14 +271,16 @@ def write_comparison(out: Path, fingerprint: str, log: Any = print) -> list[dict
             continue
         rows.append(metrics)
     lines = [
-        "| Model | Val Top-1 | Top-1 | Top-5 | Macro Top-1 | ECE (raw) | ECE (calibrated) | Temperature | Parameters | Best epoch | Train seconds |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Model | Val Top-1 | Top-1 | Top-5 | Macro Top-1 | Val Word Top-1 | Word Top-1 | Word Top-5 | ECE (raw) | ECE (calibrated) | Temperature | Parameters | Best epoch | Train seconds |",
+        "|" + "---|" * 14,
     ]
     for r in rows:
         temperature = f"{r['temperature']:.4f}" + ("" if r["temperature_fitted"] else " (not fitted)")
         lines.append(
             f"| {r['arch']} | {r['val_top1']:.4f} | {r['top1']:.4f} | {r['top5']:.4f} | {r['macro_top1']:.4f} | "
-            f"{r['ece_before']:.4f} | {r['ece_after']:.4f} | {temperature} | {r['num_parameters']} | "
+            # Bu sütunlardan önce yazılmış sonuç dosyalarında değer yoktur.
+            + "".join(f"{r[k]:.4f} | " if k in r else "- | " for k in ("val_word_top1", "word_top1", "word_top5"))
+            + f"{r['ece_before']:.4f} | {r['ece_after']:.4f} | {temperature} | {r['num_parameters']} | "
             f"{r['best_epoch']} | {r['train_seconds']:.1f} |"
         )
     (out / "comparison.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -415,6 +436,9 @@ def run(
             "best_epoch": result.best_epoch,
             # Model ve kırpma seçimi test sonucuna bakmadan buradan yapılır.
             "val_top1": top_k_accuracy(softmax_np(val_logits), val_labels, 1),
+            "val_word_top1": word_metrics(
+                softmax_np(val_logits / result.temperature), val_labels, class_names
+            )["word_top1"],
             "val_errors": int(result.metrics["val_errors"]),
             "temperature_fitted": bool(result.metrics["temperature_fitted"]),
             "train_seconds": summary["total_seconds"],

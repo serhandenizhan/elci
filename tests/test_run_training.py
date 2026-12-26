@@ -121,7 +121,8 @@ def test_separate_runs_are_compared_only_with_same_data(tmp_path) -> None:
         run(manifest, data, out, archs=("bilstm",), **kwargs)
         rows = run(manifest, data, out, archs=("transformer",), **{**kwargs, **changed})
         assert [r["arch"] for r in rows] == ["transformer"]
-    assert "| Val Top-1 |" in (out / "comparison.md").read_text(encoding="utf-8")
+    table = (out / "comparison.md").read_text(encoding="utf-8")
+    assert "| Val Top-1 |" in table and "| Val Word Top-1 | Word Top-1 | Word Top-5 |" in table
     # Farklı bölme aynı klasöre yazılamaz.
     with pytest.raises(ValueError, match="different split"):
         run(manifest, data, out, val_signers=["User_2"], test_signers=["User_4"], **kwargs)

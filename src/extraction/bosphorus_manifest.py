@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, Collection, Iterable, Sequence
 
 from src.extraction.batch import MANIFEST_COLUMNS, VIDEO_EXTENSIONS, check_output_dir
+from src.variants import display_label, variant_label
 
 SAMPLE_COLUMNS = ("SubsetID", "ClassID", "ClassName_tr", "ClassName_eng", "UserID", "RepeatID")
 CLASS_COLUMNS = ("SubsetID", "ClassID", "ClassName_tr", "ClassName_eng")
@@ -145,6 +146,54 @@ def select_rows(
             raise ManifestError(f"duplicate sample in the samples CSV: {row.sample_id}")
         rows[row.sample_id] = row
     return [rows[k] for k in sorted(rows)]
+
+
+def _read_groups(path: str | Path) -> tuple[dict[str, tuple[str, str]], set[str]]:
+    """Grup dosyası -> (class_id -> (kelime, model etiketi), ayrılan kelimeler)."""
+    groups: dict[str, tuple[str, str]] = {}
+    words: set[str] = set()
+    for row in _read_csv(path, ("label_tr", "class_ids")):
+        word, ids = row["label_tr"], row["class_ids"].split()
+        if not word or not ids:
+            raise ManifestError(f"{Path(path).name}: empty label_tr or class_ids")
+        words.add(word)
+        for class_id in ids:
+            if class_id in groups:
+                raise ManifestError(f"class {class_id} is in two groups")
+            groups[class_id] = (word, variant_label(word, min(ids)))
+    return groups, words
+
+
+def apply_variant_groups(
+    manifest: str | Path, groups_csv: str | Path, out: str | Path
+) -> int:
+    """Ayrı tutulacak varyantları manifestte yeniden etiketler; değişen satır sayısı.
+
+    groups_csv sütunları label_tr,class_ids: her satır ayrı bir model sınıfıdır.
+    Dosyada olmayan kelimeler birleşik kalır. Videolar yeniden işlenmez, çünkü
+    eğitim etiketi manifestten alır.
+    """
+    groups, words = _read_groups(groups_csv)
+    rows = _read_csv(manifest, MANIFEST_COLUMNS)
+    changed = 0
+    for row in rows:
+        class_id = row["sample_id"].split("_", 1)[0]
+        word = display_label(row["label"])
+        if class_id in groups:
+            expected, label = groups[class_id]
+            if word != expected:
+                raise ManifestError(
+                    f"class {class_id} is {word!r} in the manifest, {expected!r} in the groups file"
+                )
+            changed += row["label"] != label
+            row["label"] = label
+        elif word in words:
+            raise ManifestError(f"class {class_id} of {word!r} is in no group")
+    with Path(out).open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=MANIFEST_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    return changed
 
 
 def path_key(path: str, class_ids: Collection[str]) -> PathKey | None:

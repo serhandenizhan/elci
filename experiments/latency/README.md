@@ -53,8 +53,9 @@ Run it with the trained model (`ELCI_MODEL_PATH`, `ELCI_SCENARIOS_PATH`). A run 
 
 | Date | Device | Delegate | Server | fps | inference p50 | natural total p50 / p95 | within 1.0 s | Signs (natural / forced) |
 |---|---|---|---|---|---|---|---|---|
-| | | | | | | | | |
+| 2026-12-26 | MacBook Air M2, Chrome 159 | GPU | localhost, trained model (BiLSTM, 44 labels) | 27.9 while the tab was visible | 30.6 ms | 470 / 528 ms | 100% | 85 / 0 |
 
 ## Findings so far
 
 - 2026-12-10, first trial run (MacBook, Chrome, GPU, 1280x720, local server, dummy model, 11 signs; not stored, below the 30-sign protocol): about 26.5 fps, MediaPipe p50 34 ms / p95 51 ms (the per-frame bottleneck), server about 2 ms. Natural ends: camera to screen 394 to 543 ms (4 signs), all under 1.0 s. 7 of 11 clips hit the 4 s cap because the hands stayed in view, so segmentation needs tuning (`max_wrist_y`, or a motion-based rule). One 5.4 s frame gap was merged into a clip; fixed by ending clips on a `frame_gap`.
+- 2026-12-26, first full run with the trained model (B5; 408 s, `end_gap_ms` 300): 85 clips, all natural ends, camera to screen p50 470 ms, p95 528 ms, max 541 ms, all under 1.0 s. About 300 ms of this is the end-of-sign wait; the model itself takes 5.8 ms (p50). The report's own `fps` of 19.4 includes 17 pauses (124 s in total) in which the browser delivered no frames; without gaps longer than 0.5 s it is 27.9. Some clips are parts of one sign, so 85 clips are not 85 signs. One device and one signer on a local server: CPU delegate, a deployed server and `end_gap_ms` 500 (PR #19) are not measured.

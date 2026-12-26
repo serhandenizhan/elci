@@ -51,7 +51,7 @@ Final delivery: June 2027 (graduation).
 
 | Feature | Description | Tier |
 |---|---|---|
-| Scenario mode | User picks a scenario (Hospital / Pharmacy). The model is trained on all classes, but at inference it only predicts among the 30-50 signs relevant to that scenario. This raises live accuracy without shrinking the training set. | MVP |
+| Scenario mode | User picks a scenario (Hospital / Pharmacy). The model is trained on all classes, but at inference it only predicts among the 30-50 signs relevant to that scenario. This raises live accuracy without shrinking the training set. The real class lists are kept outside the public repo and passed with `ELCI_SCENARIOS_PATH`. | MVP |
 | Confidence score | If the model is not confident, the app asks "Could you repeat?" instead of showing or speaking a wrong translation. Scores are calibrated before thresholding. | MVP |
 | Conversation screen | Two-sided chat view, like subtitles: sign to text/speech on one side, speech to text on the other. | Target |
 | Fingerspelling | Letter-by-letter recognition of the TİD manual alphabet for names, places and words outside the vocabulary. Letters are static hand shapes, so this is easier than word recognition. | Target (optional in the proposal) |

@@ -10,6 +10,7 @@ import {
   describeIdle,
   describePrediction,
   displayLabel,
+  modelNotice,
   percent,
   scenarioName,
 } from "../../web/js/prediction-view.js";
@@ -93,4 +94,11 @@ test("addToHistory does not mutate its input", () => {
   const after = addToHistory(before, recognized);
   assert.equal(before.length, 0);
   assert.equal(after.length, 1);
+});
+
+test("model notice warns unless the server confirms a trained model", () => {
+  assert.match(modelNotice(true), /geçici bir model/);
+  assert.match(modelNotice(undefined), /geçici bir model/);
+  assert.doesNotMatch(modelNotice(false), /geçici/);
+  assert.match(modelNotice(false), /hatalı olabilir/);
 });

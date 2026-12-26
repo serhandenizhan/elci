@@ -8,7 +8,7 @@ model, değişken yoksa DummyPredictor kullanılır; dosya yüklenemezse sunucu 
 
 Uç noktalar:
     GET  /health          canlılık kontrolü
-    GET  /scenarios       senaryolar, işaret listeleri ve eşikler
+    GET  /scenarios       senaryolar (config/scenarios.json ya da ELCI_SCENARIOS_PATH), eşikler ve modelin sahte olup olmadığı
     WS   /ws/landmarks    kare akışı ve kontrol mesajları
     GET  /                web/ klasöründeki statik sayfa
 
@@ -48,9 +48,11 @@ from starlette.concurrency import run_in_threadpool
 
 from src.api.inference import (
     GENERAL_SCENARIO,
+    DummyPredictor,
     Recognizer,
     default_recognizer,
     model_path_from_env,
+    scenarios_path_from_env,
 )
 from src.api.segmenter import LIVE_CONFIG, SegmentEvent, SegmenterConfig, SignSegmenter
 from src.api.session_recorder import SessionRecorder, record_dir_from_env
@@ -142,6 +144,8 @@ def create_app(
     def scenarios() -> dict[str, Any]:
         return {
             "default": GENERAL_SCENARIO,
+            # Arayüz "tahminler anlamlı değildir" uyarısını buna göre gösterir.
+            "placeholder_model": isinstance(recognizer.predictor, DummyPredictor),
             "scenarios": [
                 {
                     "name": sc.name,
@@ -267,6 +271,6 @@ def create_app(
 
 
 app = create_app(
-    recognizer=default_recognizer(model_path_from_env()),
+    recognizer=default_recognizer(model_path_from_env(), scenarios_path_from_env()),
     record_dir=record_dir_from_env(),
 )

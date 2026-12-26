@@ -7,8 +7,6 @@ import pytest
 
 from src.api.inference import (
     GENERAL_SCENARIO,
-    PLACEHOLDER_LABELS,
-    PLACEHOLDER_SCENARIOS,
     DummyPredictor,
     Recognizer,
     Scenario,
@@ -136,23 +134,18 @@ def test_unknown_scenario_raises() -> None:
 
 
 def test_dummy_predictor_is_deterministic_and_varied() -> None:
-    dummy = DummyPredictor()
+    dummy = DummyPredictor(LABELS)
     rng = np.random.default_rng(0)
     clips = [(rng.normal(size=(20, 55, 3)).astype(np.float32), np.ones((20, 55), bool)) for _ in range(30)]
     first = [dummy.predict_logits(*c) for c in clips]
     again = [dummy.predict_logits(*c) for c in clips]
     for a, b in zip(first, again):
         np.testing.assert_array_equal(a, b)
-    assert all(l.shape == (len(PLACEHOLDER_LABELS),) for l in first)
+    assert all(l.shape == (len(LABELS),) for l in first)
     # Hem tanınan hem "repeat" sonuçları üretebilmeli.
     rec = default_recognizer()
     statuses = {rec.predict(*c, GENERAL_SCENARIO).status for c in clips}
     assert statuses == {"recognized", "repeat"}
-
-
-def test_placeholder_scenarios_are_valid() -> None:
-    rec = default_recognizer()
-    assert rec.scenario_names() == [GENERAL_SCENARIO] + [s.name for s in PLACEHOLDER_SCENARIOS]
 
 
 def test_recognizer_init_validates_empty_labels_threshold_and_top_k() -> None:

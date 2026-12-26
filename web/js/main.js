@@ -16,6 +16,7 @@ import {
   describeIdle,
   describePrediction,
   describeRecording,
+  modelNotice,
   renderHistory,
   renderResult,
   renderScenarioOptions,
@@ -61,6 +62,7 @@ const ui = {
     bar: $("conf-bar"),
     candidates: $("candidates"),
   },
+  modelNotice: $("model-notice"),
   history: $("history"),
   historyEmpty: $("history-empty"),
   clearHistory: $("clear-history"),
@@ -137,6 +139,7 @@ async function loadScenarios() {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     state.scenarios = data.scenarios;
+    ui.modelNotice.textContent = modelNotice(data.placeholder_model);
     renderScenarioOptions(ui.scenario, data.scenarios, state.scenario);
     applyScenario(state.scenario);
   } catch (err) {

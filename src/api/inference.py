@@ -26,10 +26,12 @@ doğrulama setinde ayrıca ayarlanmalıdır.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import time
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol, Sequence, runtime_checkable
 
@@ -39,6 +41,8 @@ GENERAL_SCENARIO = "general"
 DEFAULT_THRESHOLD = 0.6
 DEFAULT_TOP_K = 3
 MODEL_PATH_ENV = "ELCI_MODEL_PATH"
+SCENARIOS_PATH = Path(__file__).resolve().parents[2] / "config" / "scenarios.json"
+SCENARIOS_PATH_ENV = "ELCI_SCENARIOS_PATH"
 
 logger = logging.getLogger(__name__)
 
@@ -157,32 +161,101 @@ class Recognizer:
         )
 
 
-# --- Geçici model ve senaryolar ------------------------------------------
-# AUTSL etiketleri ve gerçek model gelene kadar uçtan uca hattı denemek için.
-# Gerçek senaryo listeleri (30-50 işaret) ortak iştir ve AUTSL etiket
-# dosyasından seçilecektir.
+# --- Senaryo dosyası -------------------------------------------------------
 
-PLACEHOLDER_LABELS: tuple[str, ...] = (
-    "merhaba", "teşekkürler", "evet", "hayır", "yardım", "lütfen",
-    "doktor", "hemşire", "hastane", "ağrı", "baş", "karın", "ateş",
-    "kan", "randevu", "acil",
-    "eczane", "ilaç", "reçete", "alerji", "su", "gün", "sabah", "akşam",
-)
 
-_COMMON = ("merhaba", "teşekkürler", "evet", "hayır", "yardım", "lütfen")
+class ScenarioConfigError(ValueError):
+    """config/scenarios.json okunamıyor veya biçimi hatalı."""
 
-PLACEHOLDER_SCENARIOS: tuple[Scenario, ...] = (
-    Scenario(
-        "hospital",
-        _COMMON + ("doktor", "hemşire", "hastane", "ağrı", "baş", "karın", "ateş",
-                   "kan", "randevu", "acil"),
-    ),
-    Scenario(
-        "pharmacy",
-        _COMMON + ("eczane", "ilaç", "reçete", "alerji", "ağrı", "baş", "ateş",
-                   "su", "gün", "sabah", "akşam"),
-    ),
-)
+
+def scenarios_path_from_env() -> Path:
+    """Repo dışındaki senaryo dosyası; değişken yoksa repodaki yer tutucu dosya.
+
+    Gerçek sınıf listeleri public repoya konmaz, bu değişkenle verilir.
+    """
+    value = os.environ.get(SCENARIOS_PATH_ENV, "").strip()
+    return Path(value).expanduser() if value else SCENARIOS_PATH
+
+
+def load_scenarios(path: Path = SCENARIOS_PATH) -> tuple[Scenario, ...]:
+    """Senaryoları dosyadan okur.
+
+    Biçim: {"hospital": {"threshold": 0.6, "labels": ["doktor", ...]}, ...}
+    Etiketler modelin eğitildiği Türkçe görünen adlardır. Yazım hatası sessizce
+    geçmesin diye eksik ya da fazla anahtar da hatadır.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ScenarioConfigError(f"could not read scenarios from {path}: {exc}") from exc
+    if not isinstance(data, dict) or not data:
+        raise ScenarioConfigError(f"{path}: expected a non-empty object of scenarios")
+    return tuple(_parse_scenario(name, entry, path) for name, entry in data.items())
+
+
+def _parse_scenario(name: str, entry: object, path: Path) -> Scenario:
+    where = f"{path}: scenario {name!r}"
+    if not name.strip() or name == GENERAL_SCENARIO:
+        raise ScenarioConfigError(f"{where}: name is empty or reserved")
+    if not isinstance(entry, dict) or set(entry) != {"threshold", "labels"}:
+        raise ScenarioConfigError(f"{where}: expected exactly the keys 'threshold' and 'labels'")
+    threshold, labels = entry["threshold"], entry["labels"]
+    if (
+        isinstance(threshold, bool)
+        or not isinstance(threshold, (int, float))
+        or not 0.0 < threshold <= 1.0
+    ):
+        raise ScenarioConfigError(f"{where}: threshold must be a number in (0, 1]")
+    if (
+        not isinstance(labels, list)
+        or not labels
+        or not all(isinstance(l, str) and l.strip() for l in labels)
+    ):
+        raise ScenarioConfigError(f"{where}: labels must be a non-empty list of strings")
+    if len(set(labels)) != len(labels):
+        raise ScenarioConfigError(f"{where}: labels must be unique")
+    return Scenario(name, tuple(labels), float(threshold))
+
+
+def _label_key(label: str) -> str:
+    """Büyük/küçük harf ayrımını Türkçe kurala göre (I→ı, İ→i) yok sayan anahtar."""
+    text = unicodedata.normalize("NFC", label.strip())
+    return text.replace("I", "ı").replace("İ", "i").casefold()
+
+
+def scenarios_for_model(
+    scenarios: Sequence[Scenario], model_labels: Sequence[str]
+) -> list[Scenario]:
+    """Modelin bilmediği etiketleri uyarı yazarak atar, boş kalan senaryoyu çıkarır.
+
+    Küçük deneme modelleri listedeki tüm sınıfları içermez. Recognizer'ın kendi
+    kontrolü katı kalır; ona yalnızca modelin tanıdığı etiketler gider.
+
+    Listedeki "hastane", modelin "Hastane" etiketiyle eşleşir; sonuçta her zaman
+    modelin yazımı kullanılır. Birebir aynı etiket varsa o tercih edilir.
+    """
+    known = set(model_labels)
+    by_key: dict[str, str] = {}
+    for label in model_labels:
+        by_key.setdefault(_label_key(label), label)
+    kept: list[Scenario] = []
+    for sc in scenarios:
+        matches = [(l, l if l in known else by_key.get(_label_key(l))) for l in sc.labels]
+        labels = tuple(dict.fromkeys(m for _, m in matches if m is not None))
+        missing = [l for l, m in matches if m is None]
+        if missing:
+            logger.warning(
+                "Scenario '%s': skipping %d of %d labels unknown to the model: %s",
+                sc.name, len(missing), len(sc.labels), ", ".join(missing),
+            )
+        if labels:
+            kept.append(replace(sc, labels=labels))
+        else:
+            logger.warning("Scenario '%s' removed: the model knows none of its labels", sc.name)
+    return kept
+
+
+# --- Geçici model ----------------------------------------------------------
 
 
 class DummyPredictor:
@@ -193,7 +266,7 @@ class DummyPredictor:
     yolu canlıda görülebilir. Gerçek bir tahmin değildir.
     """
 
-    def __init__(self, labels: Sequence[str] = PLACEHOLDER_LABELS) -> None:
+    def __init__(self, labels: Sequence[str]) -> None:
         self.labels = tuple(labels)
 
     def predict_logits(self, landmarks: np.ndarray, mask: np.ndarray) -> np.ndarray:
@@ -245,16 +318,20 @@ def load_trained_predictor(path: Path) -> SignPredictor:
         ) from exc
 
 
-def default_recognizer(model_path: Path | None = None) -> Recognizer:
+def default_recognizer(
+    model_path: Path | None = None, scenarios_path: Path = SCENARIOS_PATH
+) -> Recognizer:
     """model_path verilirse eğitilmiş modeli, verilmezse sahte modeli kullanır."""
+    scenarios = load_scenarios(scenarios_path)
+    logger.warning("Scenario lists read from %s", scenarios_path)
     if model_path is None:
         logger.warning("%s is not set: using the placeholder model", MODEL_PATH_ENV)
-        return Recognizer(DummyPredictor(), PLACEHOLDER_SCENARIOS)
+        # Sahte modelin sınıfları dosyadaki etiketlerin birleşimidir (sıra korunur).
+        labels = dict.fromkeys(l for sc in scenarios for l in sc.labels)
+        return Recognizer(DummyPredictor(tuple(labels)), scenarios)
     predictor = load_trained_predictor(model_path)
     try:
-        # Yer tutucu senaryo listeleri gerçek modelin sınıflarıyla uyuşmaz; listeler
-        # dosyadan okunana kadar (config/scenarios.json) yalnızca "general" sunulur.
-        recognizer = Recognizer(predictor, [])
+        recognizer = Recognizer(predictor, scenarios_for_model(scenarios, predictor.labels))
     except ValueError as exc:
         raise ModelLoadError(f"{MODEL_PATH_ENV}: unusable model {model_path}: {exc}") from exc
     logger.warning("Loaded trained model from %s (%d labels)", model_path, len(recognizer.labels))

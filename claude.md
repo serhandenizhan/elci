@@ -27,6 +27,7 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 - 2026-12-26: first training on real data (hospital, 44 labels, 1714 samples): mean test Top-1 over 5 signer folds 0.9268 (BiLSTM) and 0.9266 (Transformer). Aggregate tables in `experiments/training/README.md`.
 - 2026-12-26: `claude/project-thread-9tb08w` (training): `python -m src.models.run_training` trains BiLSTM and Transformer on one signer-independent split and writes Top-1, Top-5, ECE and a comparison table; optional `--trim live`; `.npz` `contract_version` check; `select_device` now picks CUDA; CI installs CPU PyTorch so model tests run; `notebooks/bosphorus_pilot_training.ipynb` runs both trim settings on a Colab GPU. Verified with synthetic data only; no model has been trained on real signs.
 - 2026-12-26: PRs #12 to #16 are merged into `main` and CI is green. Both notebooks now check out `main` by default. The first pilot extraction run on Colab was still in progress at this point.
+- 2026-12-26: `fix/macos-lstm-inference` (Person B): on Apple Silicon with torch 2.16.0 every BiLSTM prediction failed with "could not create a primitive" (oneDNN, full-size LSTM under `no_grad`). `SignBiLSTM` now turns oneDNN off on macOS arm64; other platforms are unchanged. Checked with the real hospital checkpoint over the WebSocket by replaying a recorded session of non-sign movements. Live accuracy (B3) is not measured yet. 383 pytest and 38 Node tests passing.
 
 ## Completed
 

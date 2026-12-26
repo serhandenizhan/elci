@@ -87,6 +87,13 @@ def test_extracts_only_wanted_videos_under_safe_names(tmp_path):
     assert result.missing == ["0001_User_5_001"]
 
 
+def test_hidden_files_in_the_archive_are_not_taken_as_videos(tmp_path):
+    # macOS "._" dosyaları gerçek videodan önce gelebilir
+    data = make_tar(["set/User_2/._0001_001.mp4", "set/User_2/0001_001.mp4"])
+    result = pilot.extract_selected(io.BytesIO(data), [row("0001", 2)], {"0001"}, tmp_path)
+    assert result.files["0001_User_2_001"].read_bytes() == b"set/User_2/0001_001.mp4"
+
+
 def test_unreadable_layout_stops_early_with_examples(tmp_path):
     data = make_tar([f"set/clip{i}.mp4" for i in range(10)])
     with pytest.raises(pilot.PilotError, match="clip0"):

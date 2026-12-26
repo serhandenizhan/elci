@@ -113,7 +113,8 @@ def extract_selected(
     with tarfile.open(fileobj=fileobj, mode="r|gz") as tar:
         for member in tar:
             suffix = PurePosixPath(member.name).suffix.lower()
-            if not member.isfile() or suffix not in VIDEO_EXTENSIONS:
+            hidden = PurePosixPath(member.name).name.startswith(".")  # macOS "._" dosyaları
+            if not member.isfile() or suffix not in VIDEO_EXTENSIONS or hidden:
                 continue
             seen += 1
             if len(examples) < 5:

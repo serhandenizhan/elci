@@ -20,6 +20,7 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 - 2026-12-26: review fix on `feat/latency-measurement`: the target share shown in the UI (`natural.within_target`) now counts only natural sign ends; forced cuts no longer raise it. 144 pytest and 37 Node tests passing.
 - 2026-12-26: review fix on `feat/segmentation-tuning`: a failed session save no longer leaves a `.tmp` file, and `OSError` from the save is logged instead of escaping the WebSocket handler. 241 pytest and 37 Node tests passing.
 - 2026-12-26: `claude/project-thread-bdn1p5` (Person A, not merged yet): BosphorusSign22k manifest builder (`src/extraction/bosphorus_manifest.py`) and a pilot Colab extraction notebook (`notebooks/bosphorus_pilot_extraction.ipynb`, logic in `src/extraction/pilot.py`). With the draft lists and variants merged: hospital 44 labels / 1714 samples, pharmacy 36 labels / 1453 samples, 6 signers. User_3 has only 3 hospital and 9 pharmacy samples, so a signer-independent split must not use User_3 alone for validation or test. The notebook has not been run on Colab; locally the pipeline reproduced the earlier landmarks for 2 sample videos from a test archive. 281 pytest passing.
+- 2026-12-26: review fix on `claude/project-thread-bdn1p5` (found by Person B): the pilot extraction skips hidden files in the archive (macOS `._` entries) instead of taking them as videos.
 - GitHub remote live at `https://github.com/serhandenizhan/elci` with protected `main` branch.
 
 ## Completed

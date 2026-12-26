@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from src.api.app import MAX_MESSAGE_BYTES, create_app, process_message
 from src.api.inference import GENERAL_SCENARIO, Recognizer, Scenario
-from src.api.segmenter import SegmenterConfig
+from src.api.segmenter import LIVE_CONFIG, SegmenterConfig
 from src.preprocessing.schema import PayloadError
 
 FIXTURE = Path(__file__).parent / "fixtures" / "landmark_sample.json"
@@ -307,6 +307,7 @@ def test_scenarios_endpoint() -> None:
     data = client.get("/scenarios").json()
     assert data["default"] == GENERAL_SCENARIO
     assert data["placeholder_model"] is False
+    assert data["end_gap_ms"] == LIVE_CONFIG.end_gap_ms
     assert data["scenarios"] == [
         {"name": GENERAL_SCENARIO, "num_labels": 3, "labels": ["a", "b", "c"], "threshold": 0.5},
         {"name": "s", "num_labels": 2, "labels": ["b", "c"], "threshold": 0.7},

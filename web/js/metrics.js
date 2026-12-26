@@ -1,8 +1,9 @@
 // Gecikme ve kare hızı ölçüm kaydı (ölçüm modu).
 //
 // DOM'a dokunmaz; zaman değerleri dışarıdan verilir (testlenebilirlik).
-// Gizlilik: yalnızca süreler ve sonuç etiketleri tutulur; görüntü veya
-// landmark koordinatı KAYDEDİLMEZ.
+// Gizlilik: yalnızca süreler ve sonucun durumu tutulur; görüntü veya landmark
+// koordinatı KAYDEDİLMEZ. İşaret adı da yazılmaz: rapor herkese açık repoya
+// girer, gerçek sınıf listesi ise girmez.
 //
 // Ölçülen süreler (hepsi ms):
 //   capture_lag  kameranın kareyi yakalaması -> payload hazır (MediaPipe dahil).
@@ -18,7 +19,8 @@
 // kesilen ("max_duration") kliplerde bu bekleme olmadığı için gecikme düşük
 // görünür. Rapor edilecek sayı natural (hands_down) özetidir.
 
-export const SCHEMA_VERSION = 1;
+// 2: tahminlerden label çıkarıldı; meta'ya placeholder_model ve end_gap_ms eklendi.
+export const SCHEMA_VERSION = 2;
 // MVP başarı ölçütü: uçtan uca gecikme <= 1.0 s (ELCI_PROJECT_CONTEXT.md).
 export const MVP_LATENCY_MS = 1000;
 // 30 fps'te yaklaşık 20 dakika; bellek sınırsız büyümesin.
@@ -141,7 +143,6 @@ export class MetricsRecorder {
     this.predictions.push({
       t: round1(t - this.t0),
       status: msg.status ?? null,
-      label: msg.label ?? null,
       confidence: finite(msg.confidence) ? msg.confidence : null,
       scenario: msg.scenario ?? null,
       result_ms: result,

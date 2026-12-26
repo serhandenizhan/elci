@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
-from src.api.segmenter import SegmenterConfig, SignSegmenter
+from src.api.segmenter import LIVE_CONFIG, SegmenterConfig, SignSegmenter
 from src.preprocessing.schema import (
     LEFT_HAND_SLICE,
     LEFT_SHOULDER,
@@ -359,3 +361,118 @@ def test_keep_hand_speed_does_not_start_a_sign() -> None:
 def test_invalid_keep_hand_speed(kwargs) -> None:
     with pytest.raises(ValueError):
         SegmenterConfig(**kwargs)
+
+
+# --- Ön kayıt (pre_roll_ms) ------------------------------------------------
+
+
+def clips_of(events):
+    return [e.clip for e in events if e.kind == "end"]
+
+
+def test_pre_roll_prepends_frames_before_the_first_active_one() -> None:
+    seg = SignSegmenter(SegmenterConfig(pre_roll_ms=100))
+    res = run(seg, [False] * 10 + [True] * 20 + [False] * 15)
+    (end,) = ends(res)
+    first_active = 1000 + 10 * STEP
+    # 100 ms içine 33 ms aralıklı 3 kare sığar.
+    assert end.clip.ts_start == first_active - 3 * STEP
+    assert end.clip.num_frames == 23
+    assert end.clip.ts_end == 1000 + 29 * STEP
+    # Baştaki kareler gerçekten elsiz kareler, sonrakiler elli.
+    hands = end.clip.mask[:, RIGHT_HAND_SLICE].any(axis=1)
+    assert hands.tolist() == [False] * 3 + [True] * 20
+    # "start" olayı işaretin algılandığı kareyi gösterir.
+    start = next(e for _, evs in res for e in evs if e.kind == "start")
+    assert start.ts == first_active
+
+
+def test_pre_roll_is_off_by_default_and_on_in_live_config() -> None:
+    assert SegmenterConfig().pre_roll_ms == 0
+    assert LIVE_CONFIG.pre_roll_ms == 300
+
+
+def test_pre_roll_uses_what_is_available_at_stream_start() -> None:
+    seg = SignSegmenter(SegmenterConfig(pre_roll_ms=500))
+    (end,) = ends(run(seg, [False] * 2 + [True] * 20 + [False] * 15))
+    assert end.clip.ts_start == 1000
+    assert end.clip.num_frames == 22
+
+
+def test_pre_roll_does_not_rescue_a_too_short_clip() -> None:
+    # 5 aktif kare ~132 ms; ön kayıtla ~330 ms olur ama yine gürültüdür.
+    seg = SignSegmenter(SegmenterConfig(pre_roll_ms=200))
+    assert kinds(run(seg, [False] * 10 + [True] * 5 + [False] * 15)) == ["start", "discard"]
+
+
+def test_pre_roll_includes_a_broken_start_streak() -> None:
+    seg = SignSegmenter(SegmenterConfig(start_frames=3, pre_roll_ms=100))
+    (end,) = ends(run(seg, [False] * 5 + [True, True, False] + [True] * 15 + [False] * 15))
+    assert end.clip.ts_start == 1000 + 5 * STEP
+    assert end.clip.num_frames == 18
+
+
+def test_reset_clears_pre_roll() -> None:
+    seg = SignSegmenter(SegmenterConfig(pre_roll_ms=150))
+    run(seg, [False] * 10)
+    seg.reset()
+    (end,) = ends(run(seg, [True] * 20 + [False] * 15, t0=1000 + 10 * STEP))
+    assert end.clip.ts_start == 1000 + 10 * STEP
+
+
+def test_pre_roll_drops_after_long_frame_gap() -> None:
+    seg = SignSegmenter(SegmenterConfig(pre_roll_ms=1000))
+    run(seg, [False] * 10)
+    t0 = 1000 + 9 * STEP + 400  # end_gap_ms=300'den uzun boşluk, 1000 ms pencerenin içinde
+    (end,) = ends(run(seg, [True] * 20 + [False] * 15, t0=t0))
+    assert end.clip.ts_start == t0
+
+
+def test_next_sign_pre_roll_reuses_tail_but_never_the_previous_clip() -> None:
+    # Boşluk 10 kare: ilk klip 300 ms sonra biter, ikinci işaret hemen başlar.
+    seg = SignSegmenter(SegmenterConfig(pre_roll_ms=2000))
+    first, second = ends(run(seg, [True] * 15 + [False] * 10 + [True] * 15 + [False] * 15))
+    assert first.clip.ts_end == 1000 + 14 * STEP
+    assert second.clip.ts_start == 1000 + 15 * STEP
+
+
+@pytest.mark.parametrize("seed", range(20))
+@pytest.mark.parametrize("motion", [False, True])
+def test_pre_roll_only_extends_clip_starts(seed: int, motion: bool) -> None:
+    """Rastgele akışta ön kayıt klip sayısını, sebepleri ve bitişleri değiştirmez."""
+    rng = np.random.default_rng(seed)
+    base = SegmenterConfig(
+        max_duration_ms=1500, max_frames=40,
+        min_hand_speed=1.0 if motion else None, keep_hand_speed=0.5 if motion else None,
+    )
+    ts, x, stream = 1000, 0.0, []
+    while len(stream) < 400:
+        state, speed = rng.choice(["none", "still", "move"]), rng.uniform(0.02, 0.1)
+        for _ in range(int(rng.integers(1, 40))):
+            ts += int(rng.integers(400, 900)) if rng.random() < 0.01 else int(rng.integers(20, 50))
+            x += speed if state == "move" else 0.0
+            stream.append((ts, *(frame(False) if state == "none" else hand_at(x))))
+
+    def play(cfg):
+        seg = SignSegmenter(cfg)
+        return [e for f in stream for e in seg.push(*f)] + seg.flush()
+
+    without, with_pre = play(base), play(replace(base, pre_roll_ms=300))
+    assert [(e.kind, e.ts, e.reason) for e in without] == [(e.kind, e.ts, e.reason) for e in with_pre]
+    assert clips_of(without)
+    all_ts = [t for t, _, _ in stream]
+    previous_end = -1
+    for old, new in zip(clips_of(without), clips_of(with_pre)):
+        assert new.ts_end == old.ts_end
+        assert old.ts_start - 300 <= new.ts_start <= old.ts_start
+        assert new.ts_start > previous_end
+        previous_end = new.ts_end
+        # Klip kaynak akışın kesintisiz bir parçasıdır.
+        i, j = all_ts.index(new.ts_start), all_ts.index(new.ts_end)
+        np.testing.assert_array_equal(new.landmarks, np.stack([f[1] for f in stream[i : j + 1]]))
+        np.testing.assert_array_equal(new.landmarks[-old.num_frames :], old.landmarks)
+
+
+def test_negative_pre_roll_is_rejected() -> None:
+    with pytest.raises(ValueError, match="pre_roll_ms"):
+        SegmenterConfig(pre_roll_ms=-1)

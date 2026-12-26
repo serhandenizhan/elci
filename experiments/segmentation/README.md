@@ -50,6 +50,33 @@ Findings:
 - Resting hands move at about 0.1 to 0.3 shoulder widths per second; signing peaks at 1.5 to 4.5. The gap is wide, so results barely change between 0.5 and 1.2.
 - With the laptop webcam the shoulders sit at the bottom edge, so hands are either above the shoulder line or out of view: `max_wrist_y` changed nothing and is left off.
 - Hysteresis (`keep_hand_speed=0.5`) halves the short fragments of the single threshold on messy sessions without merging the circles of D.
-- `end_gap_ms` stays at 300, so latency does not change. A sign now starts about 100 to 150 ms after the hand starts moving; check that the model still sees enough of the start once trained.
+- `end_gap_ms` stays at 300, so latency does not change. The motion rule notices a sign late, see the pre-roll section below.
 - Still-hand check (live webcam, hand held next to the head for 28 s): peak speed 0.05 to 0.22, no clip started. Raising the hand into place is real motion and opens one short clip (about 0.5 s), which is expected; the old rule kept recording for the whole 28 s.
 - One signer and one camera only. Repeat with Person A and with real TID signs before the final evaluation.
+
+## Pre-roll (2026-12-26)
+
+The motion rule needs some movement before it fires, so the start of a sign was cut off. `pre_roll_ms` keeps the last idle frames and adds the ones from the `pre_roll_ms` before the first active frame to the clip. All limits (`min_duration_ms`, `max_duration_ms`, `max_frames`) still count from the first active frame, so pre-roll changes where clips start and nothing else. It adds no latency.
+
+Before and after on all 7 recorded sessions (`python -m src.api.segment_replay data/sessions/*.npz`):
+
+| Config | Clips | Per session | Forced at 4 s cap | Discards | Median clip ms |
+|---|---|---|---|---|---|
+| No pre-roll | 82 | 27/12/16/1/13/11/2 | 3 | 33 | 890 |
+| `pre_roll_ms=150` | 82 | 27/12/16/1/13/11/2 | 3 | 33 | 1020 |
+| **`pre_roll_ms=300` (chosen, `LIVE_CONFIG`)** | **82** | **27/12/16/1/13/11/2** | **3** | **33** | **1165** |
+
+How much of the start is still missing, on the two clean sessions D and E (24 circles). "Already moved" is the distance between the hand at the first clip frame and its resting position 600 ms before the first active frame, in shoulder widths (23 circles; one had no hand in view at that point).
+
+| `pre_roll_ms` | Already moved, median | Already moved, p90 |
+|---|---|---|
+| 0 | 0.25 | 0.32 |
+| 150 | 0.13 | 0.23 |
+| 200 | 0.10 | 0.19 |
+| **300 (`LIVE_CONFIG`)** | **0.04** | **0.11** |
+| 400 | 0.02 | 0.07 |
+
+- The hand starts moving about 200 to 300 ms (median) before the first active frame, depending on the speed that counts as moving (0.5 or 0.3 shoulder widths per second). This corrects the earlier estimate of 100 to 150 ms in this file.
+- 150 ms (the starting value in the sprint plan) recovers about half of the lost start, 300 ms most of it, so `LIVE_CONFIG` uses 300.
+- These are circles by one signer, not real TID signs, and the effect on accuracy is not measured. Check it again with the trained model.
+- Training clips cut with `LIVE_CONFIG` get the same pre-roll. A model must be trained and served with the same value, so changing it means cutting the training clips again.

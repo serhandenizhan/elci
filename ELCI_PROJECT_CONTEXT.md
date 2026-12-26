@@ -92,17 +92,18 @@ Deployment: free tier cloud, Hugging Face Spaces or Render (not decided yet). A 
 
 ## 6. Data
 
-### Primary: AUTSL
+### Primary: BosphorusSign22k (decided 2026-12-25)
+
+- 744 signs (428 health, 163 finance, 174 daily; some belong to more than one group), 22,542 videos, 6 signers. Health signs are recorded by only 5 of them.
+- License: non-commercial scientific research only. The corpus must not be redistributed, and small portions of it must not be used in publications. Publications must cite the dataset.
+- Access: granted on 2026-12-16 after a supervisor-signed EULA was sent to the authors.
+- Use: scenario classes for Hospital and Pharmacy. Because there are few signers, report this as a limitation and keep the split signer-independent.
+
+### Optional: AUTSL
 
 - 226 isolated signs, about 36,302 videos, 43 signers.
 - License: academic and research use only. Commercial use forbidden. Code can be open source, but the dataset and models trained on it cannot be distributed commercially.
-- Access: files are encrypted. Official page (`cvml.ankara.edu.tr/datasets`) and CodaLab competition page (`competitions.codalab.org/competitions/27901`) confirmed active; free CodaLab registration is required to obtain train/test decryption keys (fallback contact: `hkeles@ankara.edu.tr`).
-- Use: the full 226 classes for training and benchmarking. This also allows comparison with published results.
-
-### Secondary: BosphorusSign22k
-
-- Verified from the official page (`ogulcanozdemir.github.io/bosphorussign22k`): 744 signs (428 health, 163 finance, 174 daily), 6 signers, 22,542 videos.
-- Access: public for academic research upon submitting a signed EULA to the authors (`ogulcan.ozdemir@boun.edu.tr`, `alp.kindiroglu@boun.edu.tr`).
+- Access: files are encrypted and decryption keys could not be obtained (the CodaLab competition is closed). Add it later only if access is granted.
 
 ### Reference
 
@@ -197,8 +198,8 @@ elci/
 Team capacity: about 6-8 hours per person per week, alongside other courses and work. Plan accordingly; do not schedule more than this.
 
 **Semester 1 (until end of January 2027)**
-1. Get AUTSL access (Codalab keys). Request BosphorusSign22k.
-2. Offline landmark extraction for all AUTSL videos.
+1. BosphorusSign22k access (done).
+2. Offline landmark extraction for the BosphorusSign22k videos.
 3. Normalization, label mapping, signer-independent splits.
 4. Train and compare LSTM vs. Transformer. Calibrate confidence.
 5. First prototype: browser landmarks to FastAPI to prediction, with scenario mode.
@@ -215,8 +216,8 @@ Team capacity: about 6-8 hours per person per week, alongside other courses and 
 
 | Risk | Mitigation |
 |---|---|
-| AUTSL keys no longer issued | Verify access first. Fallback: BosphorusSign22k or other open TİD datasets. |
-| Few health-domain signs in AUTSL | BosphorusSign22k health category; fingerspelling for missing words. |
+| Only 6 signers (5 for health) in BosphorusSign22k | Signer-independent splits, augmentation, report the limitation; consider other open TİD datasets. |
+| Missing words in scenario vocabulary | Fingerspelling for missing words. |
 | Train/serve skew between Python and browser landmarks | Same MediaPipe version, shared normalization spec, cross-checked fixtures. |
 | Inflated accuracy from signer overlap | Signer-independent splits only. |
 | Live accuracy much lower than test accuracy (lighting, camera, new signers) | Scenario mode, calibrated confidence threshold, "repeat" prompt. |
@@ -239,7 +240,7 @@ Team capacity: about 6-8 hours per person per week, alongside other courses and 
 - **Language:** all code, file names, identifiers, commit messages, and technical documentation in English. Code comments in Turkish.
 - **Docs style:** plain, direct engineering language. No emojis, no marketing tone, no em dashes in `.md` or `.docx` files.
 - **Prefer free and open tools** over paid APIs.
-- **Data and secrets:** never commit datasets, extracted landmarks, model weights trained on AUTSL, or secrets/API keys. Respect the academic-only license.
+- **Data and secrets:** never commit datasets, extracted landmarks, model weights trained on licensed datasets, or secrets/API keys. Respect the academic-only license.
 
 ## 15. Team roles and ownership
 

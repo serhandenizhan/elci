@@ -16,6 +16,8 @@ aksi halde 0.0. İlk karenin hızı 0.0'dır.
 from __future__ import annotations
 
 import math
+import platform
+import sys
 from dataclasses import asdict, dataclass, fields
 from typing import Any, Mapping
 
@@ -133,11 +135,24 @@ def _ensure_one_frame(pad_mask: torch.Tensor) -> torch.Tensor:
     return pad_mask
 
 
+def _disable_onednn_on_apple_silicon() -> None:
+    """Apple Silicon'da oneDNN'i süreç genelinde kapatır.
+
+    torch 2.16.0 (macOS arm64), no_grad altında gerçek boyuttaki LSTM'de
+    "could not create a primitive" hatası verir. Ayar süreç geneline ait
+    olduğundan çağrı başına açılıp kapatılmaz: sunucu tahminleri ayrı iş
+    parçacıklarında çalışır, biri diğerinin ortasında geri açabilirdi.
+    """
+    if sys.platform == "darwin" and platform.machine() == "arm64":
+        torch.backends.mkldnn.enabled = False
+
+
 class SignBiLSTM(nn.Module):
     """Temel model: özellik izdüşümü + çift yönlü LSTM + maskeli ortalama."""
 
     def __init__(self, cfg: ModelConfig) -> None:
         super().__init__()
+        _disable_onednn_on_apple_silicon()
         self.cfg = cfg
         self.features = FeatureProjection(cfg)
         self.lstm = nn.LSTM(

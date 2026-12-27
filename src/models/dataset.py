@@ -36,6 +36,8 @@ from torch.utils.data import Dataset
 from src.preprocessing.normalize import normalize_sequence
 from src.preprocessing.schema import CONTRACT_VERSION, NUM_COORDS, NUM_LANDMARKS
 
+from .distortions import crop_to_frame, drop_idle_hand, resample_clip
+
 
 def validate_clip(landmarks: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Klibi doğrular ve temizler.
@@ -56,24 +58,6 @@ def validate_clip(landmarks: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, 
     mk &= finite
     lm[~mk] = 0.0
     return lm, mk
-
-
-def resample_clip(
-    landmarks: np.ndarray, mask: np.ndarray, target_len: int
-) -> tuple[np.ndarray, np.ndarray]:
-    """Klibi zaman ekseninde düzgün (en yakın kare) yeniden örnekler.
-
-    Ara değer üretilmez; böylece maske ile koordinatlar tutarlı kalır.
-    """
-    if target_len < 1:
-        raise ValueError("target_len must be >= 1")
-    t = landmarks.shape[0]
-    if t == target_len:
-        return landmarks, mask
-    # Kare merkezleri üzerinden en yakın indeks.
-    idx = np.floor((np.arange(target_len) + 0.5) * t / target_len).astype(np.int64)
-    idx = np.clip(idx, 0, t - 1)
-    return landmarks[idx], mask[idx]
 
 
 def _check_contract_version(path: str | Path, data, required: bool) -> None:
@@ -130,6 +114,17 @@ class AugmentConfig:
     joint_drop_prob: float = 0.05  # nokta başına maskeleme olasılığı
     frame_drop_prob: float = 0.05  # kare başına tamamen maskeleme olasılığı
     min_frames: int = 4  # artırma sonrası en az kare sayısı
+    # Canlı kamera bozulmaları (bkz. distortions.py). Varsayılan kapalı;
+    # LIVE_AUGMENT ön ayarı açar.
+    idle_hand_drop_prob: float = 0.0  # boşta duran eli maskeleme olasılığı
+    crop_prob: float = 0.0  # dar kadraj olasılığı
+    crop_bottom_range: tuple[float, float] = (1.0, 1.8)  # alt kenar, omuz genişliği
+    crop_half_width_range: tuple[float, float] = (1.1, 2.0)  # yan kenar
+    crop_masked_prob: float = 0.5  # dışarıda kalan poz noktası maskelensin mi
+    crop_noise_std: float = 0.25  # maskelenmeyen dış noktaya eklenen gürültü
+    low_fps_prob: float = 0.0  # kare seyreltme olasılığı
+    low_fps_max_step: float = 4.0  # kare sayısı en çok bu kata bölünür
+    low_fps_min_frames: int = 12  # seyreltme bunun altına indirmez
 
     def __post_init__(self) -> None:
         # Sınırlar bozuk ayarın sessizce çalışmasını engeller.
@@ -141,11 +136,33 @@ class AugmentConfig:
             raise ValueError("speed_range must be in [0, 1)")
         if not 0.0 < self.min_crop_ratio <= 1.0:
             raise ValueError("min_crop_ratio must be in (0, 1]")
-        for name in ("joint_drop_prob", "frame_drop_prob"):
+        for name in (
+            "joint_drop_prob",
+            "frame_drop_prob",
+            "idle_hand_drop_prob",
+            "crop_prob",
+            "crop_masked_prob",
+            "low_fps_prob",
+        ):
             if not 0.0 <= getattr(self, name) <= 1.0:
                 raise ValueError(f"{name} must be in [0, 1]")
         if self.min_frames < 1:
             raise ValueError("min_frames must be >= 1")
+        for name in ("crop_bottom_range", "crop_half_width_range"):
+            low, high = getattr(self, name)
+            if not 0.0 < low <= high:
+                raise ValueError(f"{name} must be 0 < low <= high")
+        if self.crop_noise_std < 0:
+            raise ValueError("crop_noise_std must be >= 0")
+        if self.low_fps_max_step < 1.0:
+            raise ValueError("low_fps_max_step must be >= 1")
+        if self.low_fps_min_frames < 1:
+            raise ValueError("low_fps_min_frames must be >= 1")
+
+
+# `--live-augment` ön ayarı. Olasılıklar ölçülmüş bir dağılım değil, başlangıç
+# değerleridir; etkisi bozulmuş test tablosundan okunur.
+LIVE_AUGMENT: dict[str, float] = {"idle_hand_drop_prob": 0.5, "crop_prob": 0.5, "low_fps_prob": 0.5}
 
 
 def augment_clip(
@@ -171,6 +188,28 @@ def augment_clip(
     if cfg.speed_range > 0:
         speed = rng.uniform(1.0 - cfg.speed_range, 1.0 + cfg.speed_range)
         new_t = max(min(cfg.min_frames, t), int(round(t / speed)))
+        lm, mk = resample_clip(lm, mk, new_t)
+        lm, mk = lm.copy(), mk.copy()
+        t = new_t
+
+    # Canlı kamera bozulmaları. Olasılığı 0 olan adım rastgele sayı çekmez,
+    # böylece kapalıyken sonuç eskisiyle aynıdır. Ölçek ve dönmeden önce
+    # uygulanır: eşikler omuz birimindedir.
+    if cfg.idle_hand_drop_prob > 0 and rng.random() < cfg.idle_hand_drop_prob:
+        lm, mk = drop_idle_hand(lm, mk)
+    if cfg.crop_prob > 0 and rng.random() < cfg.crop_prob:
+        lm, mk = crop_to_frame(
+            lm,
+            mk,
+            bottom=rng.uniform(*cfg.crop_bottom_range),
+            half_width=rng.uniform(*cfg.crop_half_width_range),
+            rng=rng,
+            masked=rng.random() < cfg.crop_masked_prob,
+            noise_std=cfg.crop_noise_std,
+        )
+    if cfg.low_fps_prob > 0 and rng.random() < cfg.low_fps_prob:
+        step = rng.uniform(1.0, cfg.low_fps_max_step)
+        new_t = max(min(cfg.low_fps_min_frames, t), int(round(t / step)))
         lm, mk = resample_clip(lm, mk, new_t)
         lm, mk = lm.copy(), mk.copy()
         t = new_t

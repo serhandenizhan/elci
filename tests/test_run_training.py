@@ -106,6 +106,26 @@ def test_both_models_share_split_and_write_outputs(tmp_path) -> None:
     assert "| bilstm |" in (out / "comparison.md").read_text(encoding="utf-8")
 
 
+def test_report_measures_distorted_clips_and_live_augment_flag(tmp_path) -> None:
+    manifest, data = make_dataset(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"model": SMALL, "train": FAST}), encoding="utf-8")
+    out = tmp_path / "run"
+    args = ["--manifest", str(manifest), "--data-dir", str(data), "--out-dir", str(out)]
+    args += ["--arch", "bilstm", "--config", str(config)]
+    assert main([*args, "--live-augment"]) == 0
+
+    recorded = json.loads((out / "bilstm" / "run_config.json").read_text(encoding="utf-8"))
+    assert recorded["augment"]["crop_prob"] == 0.5
+    metrics = json.loads((out / "bilstm" / "test_metrics.json").read_text(encoding="utf-8"))
+    assert {"idle_hand_removed", "cropped_masked", "cropped_noisy", "frames_22", "live_like"} == set(
+        metrics["distorted"]
+    )
+    assert all(0.0 <= m["top1"] <= 1.0 for m in metrics["distorted"].values())
+    assert "| bilstm | live_like |" in (out / "comparison.md").read_text(encoding="utf-8")
+    assert main([*args, "--live-augment", "--no-augment"]) == 2
+
+
 def test_separate_runs_are_compared_only_with_same_data(tmp_path) -> None:
     manifest, data = make_dataset(tmp_path)
     out = tmp_path / "run"

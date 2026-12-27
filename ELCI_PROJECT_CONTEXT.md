@@ -98,6 +98,7 @@ Deployment: free tier cloud, Hugging Face Spaces or Render (not decided yet). A 
 - License: non-commercial scientific research only. The corpus must not be redistributed, and small portions of it must not be used in publications. Publications must cite the dataset.
 - Access: granted on 2026-12-16 after a supervisor-signed EULA was sent to the authors.
 - Use: scenario classes for Hospital and Pharmacy. Because there are few signers, report this as a limitation and keep the split signer-independent.
+- Orientation (found 2026-12-27): the videos are very likely horizontally mirrored, so one-handed signs appear left-handed although the live camera path gives the unmirrored view. This is inferred from hand usage across all five health signers and from sample frames, and is not confirmed by the authors. See the mirror augmentation in section 7.
 
 ### Optional: AUTSL
 
@@ -134,6 +135,8 @@ Deployment: free tier cloud, Hugging Face Spaces or Render (not decided yet). A 
 - Confidence calibration: temperature scaling, measured with ECE (Expected Calibration Error), before applying the confidence threshold.
 - Training entry point: `python -m src.models.run_training`. Both architectures share one signer-independent split and seed. A signer with less than half the median sample count stays in the training set.
 - Cutting training clips with the live segmenter rule is optional (`--trim live`, default off). Which setting to use is open until both are measured on real data.
+- Demo model (decided 2026-12-27): Transformer on variant groups (forms of a word are separate classes, shown as one word), trained with `--trim live --live-augment --mirror-augment`.
+- Mirror augmentation (`--mirror-augment`, training only, default off) flips `x` and swaps left and right points with probability 0.5, so both hands work despite the mirrored dataset. The landmark contract and the live path are unchanged. Cost: some word pairs that differ by direction or hand are confused more often. Camera evidence: one person, about 3 uncounted tries per sign form; five forms were recognised with either hand, while the model without mirroring missed the two forms tried with the right hand.
 
 ### Sentence generation
 

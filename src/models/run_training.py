@@ -46,7 +46,7 @@ from src.variants import display_label
 
 from .architectures import ARCHITECTURES, ModelConfig, build_model, count_parameters
 from .calibration import expected_calibration_error, softmax_np
-from .dataset import LIVE_AUGMENT, AugmentConfig, LandmarkClipDataset, collate_fn, load_npz_clip
+from .dataset import LIVE_AUGMENT, MIRROR_AUGMENT, AugmentConfig, LandmarkClipDataset, collate_fn, load_npz_clip
 from .distortions import DISTORTIONS, distort_clips
 from .trainer import TrainConfig, collect_logits, load_checkpoint, select_device, train
 from .trimming import MULTI_POLICIES, trim_clip
@@ -550,6 +550,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="also augment with a missing idle hand, a narrow frame and low frame rates",
     )
+    parser.add_argument(
+        "--mirror-augment",
+        action="store_true",
+        help="also augment training clips with their mirror image (other hand)",
+    )
     parser.add_argument("--trim", choices=TRIM_MODES, default="none", help="'live' cuts clips like the live server")
     parser.add_argument("--trim-multi", choices=MULTI_POLICIES, default="longest")
     parser.add_argument("--val-signers", nargs="+")
@@ -566,6 +571,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.no_augment:
                 raise ValueError("--live-augment cannot be combined with --no-augment")
             augment_options = {**LIVE_AUGMENT, **augment_options}
+        if args.mirror_augment:
+            if args.no_augment:
+                raise ValueError("--mirror-augment cannot be combined with --no-augment")
+            augment_options = {**MIRROR_AUGMENT, **augment_options}
         train_options = dict(config.get("train") or {})
         for key in ("epochs", "batch_size", "lr", "patience", "device"):
             value = getattr(args, key)

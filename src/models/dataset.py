@@ -36,7 +36,7 @@ from torch.utils.data import Dataset
 from src.preprocessing.normalize import normalize_sequence
 from src.preprocessing.schema import CONTRACT_VERSION, NUM_COORDS, NUM_LANDMARKS
 
-from .distortions import crop_to_frame, drop_idle_hand, resample_clip
+from .distortions import crop_to_frame, drop_idle_hand, mirror_clip, resample_clip
 
 
 def validate_clip(landmarks: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -125,6 +125,7 @@ class AugmentConfig:
     low_fps_prob: float = 0.0  # kare seyreltme olasılığı
     low_fps_max_step: float = 4.0  # kare sayısı en çok bu kata bölünür
     low_fps_min_frames: int = 12  # seyreltme bunun altına indirmez
+    mirror_prob: float = 0.0  # aynalama (öbür el) olasılığı; MIRROR_AUGMENT açar
 
     def __post_init__(self) -> None:
         # Sınırlar bozuk ayarın sessizce çalışmasını engeller.
@@ -143,6 +144,7 @@ class AugmentConfig:
             "crop_prob",
             "crop_masked_prob",
             "low_fps_prob",
+            "mirror_prob",
         ):
             if not 0.0 <= getattr(self, name) <= 1.0:
                 raise ValueError(f"{name} must be in [0, 1]")
@@ -163,6 +165,11 @@ class AugmentConfig:
 # `--live-augment` ön ayarı. Olasılıklar ölçülmüş bir dağılım değil, başlangıç
 # değerleridir; etkisi bozulmuş test tablosundan okunur.
 LIVE_AUGMENT: dict[str, float] = {"idle_hand_drop_prob": 0.5, "crop_prob": 0.5, "low_fps_prob": 0.5}
+
+
+# `--mirror-augment` ön ayarı. Yalnızca eğitimde kullanılır. Elle ya da yönle
+# ayrışan işaretleri karıştırabilir; kelime çiftleri ayrıca kontrol edilmeli.
+MIRROR_AUGMENT: dict[str, float] = {"mirror_prob": 0.5}
 
 
 def augment_clip(
@@ -191,6 +198,9 @@ def augment_clip(
         lm, mk = resample_clip(lm, mk, new_t)
         lm, mk = lm.copy(), mk.copy()
         t = new_t
+
+    if cfg.mirror_prob > 0 and rng.random() < cfg.mirror_prob:
+        lm, mk = mirror_clip(lm, mk)
 
     # Canlı kamera bozulmaları. Olasılığı 0 olan adım rastgele sayı çekmez,
     # böylece kapalıyken sonuç eskisiyle aynıdır. Ölçek ve dönmeden önce

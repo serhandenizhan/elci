@@ -112,3 +112,32 @@ def test_live_augmentation_bounds(bad: dict) -> None:
 
     with pytest.raises(ValueError):
         AugmentConfig(**bad)
+
+
+def test_mirror_clip_swaps_sides_and_negates_x():
+    """Sol el sağa geçer, sol omuz sağ omuzla yer değiştirir, x işareti döner."""
+    from src.models.distortions import mirror_clip
+    from src.preprocessing import schema
+
+    lm = np.random.default_rng(0).normal(size=(3, 55, 3)).astype(np.float32)
+    mk = np.ones((3, 55), dtype=bool)
+    mk[:, schema.LEFT_HAND_SLICE] = False
+    lm[~mk] = 0.0
+    out, out_mk = mirror_clip(lm, mk)
+
+    assert not out_mk[:, schema.RIGHT_HAND_SLICE].any()
+    assert out_mk[:, schema.LEFT_HAND_SLICE].all()
+    np.testing.assert_allclose(out[:, schema.LEFT_HAND_SLICE, 0], -lm[:, schema.RIGHT_HAND_SLICE, 0])
+    np.testing.assert_allclose(out[:, schema.LEFT_SHOULDER, 0], -lm[:, schema.RIGHT_SHOULDER, 0])
+    np.testing.assert_allclose(out[:, schema.LEFT_SHOULDER, 1:], lm[:, schema.RIGHT_SHOULDER, 1:])
+    back, back_mk = mirror_clip(out, out_mk)
+    np.testing.assert_array_equal(back, lm)
+    np.testing.assert_array_equal(back_mk, mk)
+
+
+def test_mirror_augment_is_off_by_default():
+    """Varsayılan ayar aynalama yapmaz; ön ayar açar."""
+    from src.models.dataset import MIRROR_AUGMENT, AugmentConfig
+
+    assert AugmentConfig().mirror_prob == 0.0
+    assert AugmentConfig(**MIRROR_AUGMENT).mirror_prob == 0.5

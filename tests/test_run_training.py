@@ -126,6 +126,21 @@ def test_report_measures_distorted_clips_and_live_augment_flag(tmp_path) -> None
     assert main([*args, "--live-augment", "--no-augment"]) == 2
 
 
+def test_mirror_augment_flag_sets_mirror_prob_and_rejects_no_augment(tmp_path) -> None:
+    """--mirror-augment mirror_prob'u açar ve --no-augment ile birlikte reddedilir."""
+    manifest, data = make_dataset(tmp_path)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"model": SMALL, "train": FAST}), encoding="utf-8")
+    out = tmp_path / "run"
+    args = ["--manifest", str(manifest), "--data-dir", str(data), "--out-dir", str(out)]
+    args += ["--arch", "bilstm", "--config", str(config)]
+    assert main([*args, "--mirror-augment"]) == 0
+
+    recorded = json.loads((out / "bilstm" / "run_config.json").read_text(encoding="utf-8"))
+    assert recorded["augment"]["mirror_prob"] == 0.5
+    assert main([*args, "--mirror-augment", "--no-augment"]) == 2
+
+
 def test_separate_runs_are_compared_only_with_same_data(tmp_path) -> None:
     manifest, data = make_dataset(tmp_path)
     out = tmp_path / "run"

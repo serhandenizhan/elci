@@ -16,12 +16,43 @@ import numpy as np
 from src.preprocessing.schema import (
     LEFT_HAND_SLICE,
     LEFT_SHOULDER,
+    POSE_NAMES,
     POSE_SLICE,
     RIGHT_HAND_SLICE,
     RIGHT_SHOULDER,
 )
 
 HAND_SLICES = (LEFT_HAND_SLICE, RIGHT_HAND_SLICE)
+
+def _mirror_order() -> np.ndarray:
+    """Aynalamada her noktanın yerine geçecek noktanın indeksi (sol <-> sağ)."""
+    order = np.arange(RIGHT_HAND_SLICE.stop)
+    for i, name in enumerate(POSE_NAMES):
+        # POSE_NAMES içinde hem "left_*" hem "*_left" (mouth_left) biçimi var.
+        if name.startswith("left_"):
+            partner = "right_" + name[len("left_") :]
+        elif name.endswith("_left"):
+            partner = name[: -len("_left")] + "_right"
+        else:
+            continue
+        j = POSE_NAMES.index(partner)
+        order[[i, j]] = order[[j, i]]
+    order[LEFT_HAND_SLICE] = np.arange(RIGHT_HAND_SLICE.start, RIGHT_HAND_SLICE.stop)
+    order[RIGHT_HAND_SLICE] = np.arange(LEFT_HAND_SLICE.start, LEFT_HAND_SLICE.stop)
+    return order
+
+
+MIRROR_ORDER = _mirror_order()
+
+
+def mirror_clip(landmarks: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Öbür elle yapılan işaretin taklidi: x işareti döner, sol ve sağ yer değiştirir."""
+    lm = landmarks[:, MIRROR_ORDER].astype(np.float32, copy=True)
+    mk = mask[:, MIRROR_ORDER].copy()
+    lm[..., 0] *= -1.0
+    lm[~mk] = 0.0
+    return lm, mk
+
 
 # Boşta duran el: omuz hizasının bu kadar altında ve neredeyse hareketsiz.
 IDLE_HAND_MIN_Y = 1.0

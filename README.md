@@ -70,6 +70,7 @@ python -m src.models.run_training --manifest /path/manifest.csv \
 - The comparison table only holds runs with the same data, split, segmenter, training and augmentation settings.
 - `--trim live` cuts each clip with the live segmenter rule (`LIVE_CONFIG`). The default is `none`.
 - `--live-augment` also trains with input that looks like the live camera: the resting hand missing, lower body and elbows outside a narrow frame, and fewer frames. It is off by default.
+- `--mirror-augment` also trains with the mirror image of clips (other hand), with probability 0.5. It is off by default. It can raise confusion between signs that differ by hand or direction, so check word pairs.
 - Every run also measures the model on held-out clips distorted in the same ways (second table in `comparison.md`). The distortions are simulated on landmarks, so they indicate a direction and are not camera results. The fixed values are in `src/models/distortions.py`.
 - Results are in `comparison.md` and in one folder per model (`best.pt`, `summary.json`, `run_config.json`, `test_metrics.json`, `predictions.npz`). Keep the output folder outside the repository.
 

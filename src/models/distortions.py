@@ -28,9 +28,15 @@ def _mirror_order() -> np.ndarray:
     """Aynalamada her noktanın yerine geçecek noktanın indeksi (sol <-> sağ)."""
     order = np.arange(RIGHT_HAND_SLICE.stop)
     for i, name in enumerate(POSE_NAMES):
+        # POSE_NAMES içinde hem "left_*" hem "*_left" (mouth_left) biçimi var.
         if name.startswith("left_"):
-            j = POSE_NAMES.index("right_" + name[len("left_") :])
-            order[[i, j]] = order[[j, i]]
+            partner = "right_" + name[len("left_") :]
+        elif name.endswith("_left"):
+            partner = name[: -len("_left")] + "_right"
+        else:
+            continue
+        j = POSE_NAMES.index(partner)
+        order[[i, j]] = order[[j, i]]
     order[LEFT_HAND_SLICE] = np.arange(RIGHT_HAND_SLICE.start, RIGHT_HAND_SLICE.stop)
     order[RIGHT_HAND_SLICE] = np.arange(LEFT_HAND_SLICE.start, LEFT_HAND_SLICE.stop)
     return order

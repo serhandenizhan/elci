@@ -59,7 +59,7 @@ Browser-based Turkish Sign Language (TID) communication prototype for hospital a
 
 ## Decisions
 
-- 2026-12-27: the demo model is the variant-group Transformer trained with `--live-augment --mirror-augment`. Variant groups keep different forms of a word as separate classes and show them as one word. Mirroring covers both hands without changing the landmark contract. Flipping the dataset to the unmirrored orientation is not decided.
+- 2026-12-27: the demo model is the variant-group Transformer trained with `--trim live --live-augment --mirror-augment`. Variant groups keep different forms of a word as separate classes and show them as one word. Mirroring covers both hands without changing the landmark contract. Flipping the dataset to the unmirrored orientation is not decided. Note: the current demo model and mirror results above were produced before the `mouth_left`/`mouth_right` swap fix in `mirror_clip`; its effect has not been measured.
 - Target tier date: February 2027 (MVP end of January 2027, final delivery June 2027).
 - Frameworks: PyTorch + MediaPipe Tasks API (Python and browser stay on matching versions).
 - Language: English for code, identifiers, commits, and docs; Turkish for code comments. No em dashes in `.md` or `.docx` files.

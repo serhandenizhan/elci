@@ -115,7 +115,7 @@ def test_live_augmentation_bounds(bad: dict) -> None:
 
 
 def test_mirror_clip_swaps_sides_and_negates_x():
-    """Sol el sağa geçer, sol omuz sağ omuzla yer değiştirir, x işareti döner."""
+    """Sol el sağa geçer, tüm sol/sağ poz çiftleri (ağız köşeleri dahil) yer değiştirir, x işareti döner."""
     from src.models.distortions import mirror_clip
     from src.preprocessing import schema
 
@@ -128,8 +128,32 @@ def test_mirror_clip_swaps_sides_and_negates_x():
     assert not out_mk[:, schema.RIGHT_HAND_SLICE].any()
     assert out_mk[:, schema.LEFT_HAND_SLICE].all()
     np.testing.assert_allclose(out[:, schema.LEFT_HAND_SLICE, 0], -lm[:, schema.RIGHT_HAND_SLICE, 0])
-    np.testing.assert_allclose(out[:, schema.LEFT_SHOULDER, 0], -lm[:, schema.RIGHT_SHOULDER, 0])
-    np.testing.assert_allclose(out[:, schema.LEFT_SHOULDER, 1:], lm[:, schema.RIGHT_SHOULDER, 1:])
+    np.testing.assert_allclose(out[:, schema.LEFT_HAND_SLICE, 1:], lm[:, schema.RIGHT_HAND_SLICE, 1:])
+
+    # Ağız köşeleri dahil POSE_NAMES içindeki tüm sol/sağ çiftleri yer değiştirmeli.
+    mouth_left = schema.POSE_NAMES.index("mouth_left")
+    mouth_right = schema.POSE_NAMES.index("mouth_right")
+    np.testing.assert_allclose(out[:, mouth_left, 0], -lm[:, mouth_right, 0])
+    np.testing.assert_allclose(out[:, mouth_left, 1:], lm[:, mouth_right, 1:])
+    np.testing.assert_allclose(out[:, mouth_right, 0], -lm[:, mouth_left, 0])
+    np.testing.assert_allclose(out[:, mouth_right, 1:], lm[:, mouth_left, 1:])
+
+    pairs_checked = 0
+    for i, name in enumerate(schema.POSE_NAMES):
+        if "left" in name:
+            partner = name.replace("left", "right")
+            j = schema.POSE_NAMES.index(partner)
+            np.testing.assert_allclose(out[:, i, 0], -lm[:, j, 0])
+            np.testing.assert_allclose(out[:, i, 1:], lm[:, j, 1:])
+            np.testing.assert_allclose(out[:, j, 0], -lm[:, i, 0])
+            np.testing.assert_allclose(out[:, j, 1:], lm[:, i, 1:])
+            pairs_checked += 1
+        elif "right" not in name:
+            # Merkez noktalar (ör. burun) kendi indeksinde kalır, yalnızca x işareti döner.
+            np.testing.assert_allclose(out[:, i, 0], -lm[:, i, 0])
+            np.testing.assert_allclose(out[:, i, 1:], lm[:, i, 1:])
+    assert pairs_checked == 6
+
     back, back_mk = mirror_clip(out, out_mk)
     np.testing.assert_array_equal(back, lm)
     np.testing.assert_array_equal(back_mk, mk)
@@ -137,7 +161,36 @@ def test_mirror_clip_swaps_sides_and_negates_x():
 
 def test_mirror_augment_is_off_by_default():
     """Varsayılan ayar aynalama yapmaz; ön ayar açar."""
+    pytest.importorskip("torch")
     from src.models.dataset import MIRROR_AUGMENT, AugmentConfig
 
     assert AugmentConfig().mirror_prob == 0.0
     assert AugmentConfig(**MIRROR_AUGMENT).mirror_prob == 0.5
+
+
+def test_mirror_prob_in_augment_clip() -> None:
+    """augment_clip mirror_prob=1.0 iken klibi aynalar, 0.0 iken değiştirmez."""
+    pytest.importorskip("torch")
+    from src.models.dataset import AugmentConfig, augment_clip
+    from src.models.distortions import mirror_clip
+
+    lm, mk = signing_clip(16)
+    off = {
+        "scale_range": 0.0,
+        "rotation_deg": 0.0,
+        "speed_range": 0.0,
+        "min_crop_ratio": 1.0,
+        "joint_drop_prob": 0.0,
+        "frame_drop_prob": 0.0,
+    }
+    same, same_mk = augment_clip(lm, mk, AugmentConfig(**off, mirror_prob=0.0), np.random.default_rng(0))
+    np.testing.assert_array_equal(same, lm)
+    np.testing.assert_array_equal(same_mk, mk)
+
+    mirrored, mirrored_mk = augment_clip(lm, mk, AugmentConfig(**off, mirror_prob=1.0), np.random.default_rng(0))
+    expected, expected_mk = mirror_clip(lm, mk)
+    np.testing.assert_array_equal(mirrored, expected)
+    np.testing.assert_array_equal(mirrored_mk, expected_mk)
+
+    with pytest.raises(ValueError):
+        AugmentConfig(mirror_prob=1.5)

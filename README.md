@@ -23,7 +23,8 @@ All offline figures use signer-independent splits on dataset videos, with the te
 |---|---|
 | Hospital, 44 labels, test Top-1, mean of 5 folds (BiLSTM / Transformer) | 92.7% / 92.7% |
 | Demo model type (variant-group Transformer, mirror augmentation), mean word accuracy, hospital / pharmacy | 91.2% / 88.6% |
-| Camera to screen latency, 85 clips, one laptop, local server, BiLSTM | p50 470 ms, p95 528 ms |
+| Camera to screen latency, MacBook camera, 85 clips, BiLSTM, previous end wait (300 ms) | p50 470 ms, p95 528 ms |
+| Latency on recorded video, Mac mini, current end wait (500 ms) | p50 557 ms, p95 591 ms |
 
 Live recognition is much weaker than the offline figures and has not been measured properly:
 
